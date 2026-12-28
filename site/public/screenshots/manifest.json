@@ -1,0 +1,35 @@
+[
+  {
+    "file": "hero-studio.png",
+    "title": "Interactive Gameplay & Circle Studio",
+    "caption": "Live 16:9 playfield rendering multiplicative combo colors, slider bodies, approach circle, and healthbar.",
+    "alt": "SkinCraft gameplay preview canvas alongside hitcircle configuration controls",
+    "width": 2560,
+    "height": 1440,
+    "sha256": "3b0030d2a37748ef730cd3c733ac6373920eae509e9a19ba009f53811e73cb68",
+    "capture_mode": "ci_automated",
+    "command_or_route": "/?frozen=1"
+  },
+  {
+    "file": "instafade-sheet.png",
+    "title": "Instafade Sprite Sheet (@2x)",
+    "caption": "Generated 256x256 hitcircles, 1.25x baked instafade default-1..9 digits, cursor, and lazer PP glyphs.",
+    "alt": "Sprite sheet grid showing @2x PNG assets generated in the browser",
+    "width": 2560,
+    "height": 1440,
+    "sha256": "9c6b7bac78bbc0bedb8f48f8899391ef27b3f5491ca16de350b18d6f9701e668",
+    "capture_mode": "ci_automated",
+    "command_or_route": "/?frozen=1#sheet"
+  },
+  {
+    "file": "ini-lazer-config.png",
+    "title": "skin.ini (v2.7) & osu!lazer skininfo.json",
+    "caption": "Synchronized osu!stable configuration and osu!lazer LegacySkin descriptor ready for .osk export.",
+    "alt": "Side-by-side skin.ini and skininfo.json configuration preview",
+    "width": 2560,
+    "height": 1440,
+    "sha256": "215f1ae10960069b321f25c4943b077e6fc6036922d13a7aa1b28547bd681fec",
+    "capture_mode": "ci_automated",
+    "command_or_route": "/?frozen=1#ini"
+  }
+]

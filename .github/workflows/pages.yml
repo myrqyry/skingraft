@@ -1,0 +1,97 @@
+name: Deploy SkinCraft Showcase
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "scripts/**"
+      - "package.json"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm showcase:capture
+      - run: pnpm showcase:verify
+      - run: pnpm showcase:build
+
+      - name: Smoke-check built dist/ under repo subpath
+        run: |
+          test -f dist/index.html
+          test -f dist/.nojekyll
+          node --input-type=module -e '
+            import fs from "node:fs";
+            import http from "node:http";
+            import path from "node:path";
+            import { chromium } from "playwright";
+
+            const repo = "${{ github.event.repository.name }}";
+            const manifest = JSON.parse(fs.readFileSync("dist/screenshots/manifest.json", "utf8"));
+            for (const m of manifest) {
+              if (!fs.existsSync(path.join("dist/screenshots", m.file))) throw new Error("Missing in dist: " + m.file);
+            }
+            const srv = http.createServer((req, res) => {
+              const p = (req.url || "/").split("?")[0].replace(new RegExp("^/" + repo), "") || "/";
+              const fp = path.join("dist", p === "/" ? "index.html" : p);
+              if (!fs.existsSync(fp)) { res.writeHead(404); res.end(); return; }
+              const mime = {".html":"text/html",".css":"text/css",".js":"application/javascript",".json":"application/json",".png":"image/png"};
+              res.writeHead(200, {"Content-Type": mime[path.extname(fp)] || "application/octet-stream"});
+              fs.createReadStream(fp).pipe(res);
+            });
+            await new Promise(r => srv.listen(0, "127.0.0.1", r));
+            const port = srv.address().port;
+            const browser = await chromium.launch({ headless: true });
+            try {
+              for (const vp of [{width:1280,height:720},{width:390,height:844}]) {
+                const page = await browser.newPage({ viewport: vp });
+                const errs = [];
+                page.on("pageerror", e => errs.push(e.message));
+                page.on("console", m => { if (m.type()==="error") errs.push(m.text()); });
+                page.on("response", r => { if (r.status() >= 400) errs.push(r.status() + " " + r.url()); });
+                await page.goto(`http://127.0.0.1:${port}/${repo}/?frozen=1`, { waitUntil: "domcontentloaded" });
+                await page.waitForSelector("html[data-showcase-ready=\"true\"]");
+                const check = await page.evaluate(() => ({
+                  overflow: document.documentElement.scrollWidth > window.innerWidth,
+                  brokenImgs: [...document.images].filter(i => !i.complete || i.naturalWidth === 0).length
+                }));
+                if (errs.length || check.overflow || check.brokenImgs) throw new Error(JSON.stringify({ vp, errs, check }));
+              }
+            } finally { await browser.close(); srv.close(); }
+          '
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

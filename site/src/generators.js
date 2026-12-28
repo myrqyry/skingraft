@@ -1,0 +1,364 @@
+import { hexToRgbTuple } from "./ini.js";
+
+function makeCanvas(w, h) {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  return [c, c.getContext("2d")];
+}
+
+async function canvasToPngBytes(canvas) {
+  const blob = await new Promise((res) => canvas.toBlob(res, "image/png"));
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+function downsampleHalf(srcCanvas) {
+  const w = Math.max(1, Math.round(srcCanvas.width / 2));
+  const h = Math.max(1, Math.round(srcCanvas.height / 2));
+  const [c, ctx] = makeCanvas(w, h);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(srcCanvas, 0, 0, w, h);
+  return c;
+}
+
+function drawCircleBase(ctx, size, state, tintRgb = [255, 255, 255]) {
+  const cx = size / 2;
+  const r = (state.circle.diameter2x / 2) * (size / 256) - state.circle.borderWidth * (size / 256);
+  const [tr, tg, tb] = tintRgb;
+
+  if (state.circle.glowOpacity > 0) {
+    const g = ctx.createRadialGradient(cx, cx, r * 0.7, cx, cx, r + 22);
+    g.addColorStop(0, `rgba(${tr},${tg},${tb},${state.circle.glowOpacity})`);
+    g.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cx, r + 22, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.beginPath();
+  ctx.arc(cx, cx, Math.max(4, r), 0, Math.PI * 2);
+  if (state.circle.fillGradient === "radial") {
+    const grad = ctx.createRadialGradient(cx, cx, r * 0.1, cx, cx, r);
+    grad.addColorStop(0, `rgba(${tr},${tg},${tb},${state.circle.fillOpacity * 0.72})`);
+    grad.addColorStop(1, `rgba(${tr},${tg},${tb},${state.circle.fillOpacity})`);
+    ctx.fillStyle = grad;
+  } else if (state.circle.fillGradient === "linear") {
+    const grad = ctx.createLinearGradient(cx, cx - r, cx, cx + r);
+    grad.addColorStop(0, `rgba(${tr},${tg},${tb},${state.circle.fillOpacity})`);
+    grad.addColorStop(1, `rgba(${Math.round(tr * 0.65)},${Math.round(tg * 0.65)},${Math.round(tb * 0.65)},${state.circle.fillOpacity})`);
+    ctx.fillStyle = grad;
+  } else {
+    ctx.fillStyle = `rgba(${tr},${tg},${tb},${state.circle.fillOpacity})`;
+  }
+  ctx.fill();
+
+  if (state.circle.innerRing) {
+    ctx.strokeStyle = `rgba(255,255,255,0.28)`;
+    ctx.lineWidth = 3 * (size / 256);
+    ctx.beginPath();
+    ctx.arc(cx, cx, Math.max(2, r * (state.circle.innerRingSize / 100)), 0, Math.PI * 2);
+    ctx.stroke();
+  }
+}
+
+function drawCircleOverlay(ctx, size, state) {
+  const cx = size / 2;
+  const bw = state.circle.borderWidth * (size / 256);
+  const r = (state.circle.diameter2x / 2) * (size / 256) - bw / 2;
+
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = bw;
+  ctx.beginPath();
+  ctx.arc(cx, cx, Math.max(4, r), 0, Math.PI * 2);
+  ctx.stroke();
+
+  if (state.circle.bevelStyle !== "none") {
+    ctx.strokeStyle = state.circle.bevelStyle === "crisp" ? "rgba(0,0,0,0.45)" : "rgba(0,0,0,0.25)";
+    ctx.lineWidth = Math.max(2, bw * 0.25);
+    ctx.beginPath();
+    ctx.arc(cx, cx, Math.max(4, r - bw * 0.4), 0, Math.PI * 2);
+    ctx.stroke();
+  }
+}
+
+function drawDigitGlyph(ctx, w, h, ch, sizePx, weight, family, outline, shadow) {
+  ctx.save();
+  ctx.font = `${weight} ${sizePx}px ${family}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  if (shadow > 0) {
+    ctx.shadowColor = "rgba(0,0,0,0.65)";
+    ctx.shadowBlur = shadow;
+    ctx.shadowOffsetY = Math.round(shadow * 0.35);
+  }
+  if (outline > 0) {
+    ctx.lineWidth = outline;
+    ctx.strokeStyle = "rgba(10,12,18,0.9)";
+    ctx.lineJoin = "round";
+    ctx.strokeText(ch, w / 2, h / 2 + 2);
+  }
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(ch, w / 2, h / 2 + 2);
+  ctx.restore();
+}
+
+export async function generateAllSprites(state) {
+  const canvases = new Map(); // baseName (without .png/@2x.png) -> 2x Canvas
+  const isInstafade = state.circle.fadeMode === "instafade";
+  const isTriple = state.circle.fadeMode === "triplestack";
+  const fontFamily = state.fonts.customFontName ? `"${state.fonts.customFontName}", ${state.fonts.family}` : state.fonts.family;
+
+  // 1. Hitcircle + Overlay + Approach
+  const [hc, hcCtx] = makeCanvas(256, 256);
+  const [hco, hcoCtx] = makeCanvas(256, 256);
+  if (!isInstafade) {
+    drawCircleBase(hcCtx, 256, state, [255, 255, 255]);
+    drawCircleOverlay(hcoCtx, 256, state);
+  }
+  canvases.set("hitcircle", hc);
+  canvases.set("hitcircleoverlay", hco);
+
+  const [ac, acCtx] = makeCanvas(256, 256);
+  acCtx.strokeStyle = "#ffffff";
+  acCtx.lineWidth = state.circle.approachWidth;
+  acCtx.beginPath();
+  acCtx.arc(128, 128, 118, 0, Math.PI * 2);
+  acCtx.stroke();
+  canvases.set("approachcircle", ac);
+
+  // Blank sliderendcircle (standard competitive skin convention)
+  const [blankEnd] = makeCanvas(2, 2);
+  canvases.set("sliderendcircle", blankEnd);
+  canvases.set("sliderendcircleoverlay", blankEnd);
+
+  // 2. Default numbers (and Instafade / Triple-Stack baking)
+  const bakeSize = (isInstafade || isTriple) ? Math.round(state.circle.diameter2x * 1.25) : 128;
+  const comboRgb = hexToRgbTuple(state.colors.combos[0], state.colors);
+
+  for (let d = 0; d <= 9; d++) {
+    const w = (isInstafade || isTriple) ? bakeSize : 96;
+    const h = (isInstafade || isTriple) ? bakeSize : 128;
+    const [dc, dCtx] = makeCanvas(w, h);
+
+    if ((isInstafade || isTriple) && d === 0) {
+      // Blank default-0 with identical dimensions prevents double-circle artifacts
+      canvases.set(`default-${d}`, dc);
+      continue;
+    }
+
+    if (isInstafade || isTriple) {
+      const scaled = { ...state, circle: { ...state.circle, diameter2x: Math.round(state.circle.diameter2x * (256 / 236)) } };
+      drawCircleBase(dCtx, w, scaled, comboRgb);
+      if (!state.circle.overlayAboveNumber) drawCircleOverlay(dCtx, w, scaled);
+    }
+
+    if (state.fonts.defaultStyle === "dots") {
+      dCtx.fillStyle = "#ffffff";
+      dCtx.beginPath();
+      dCtx.arc(w / 2, h / 2, 11, 0, Math.PI * 2);
+      dCtx.fill();
+    } else if (state.fonts.defaultStyle === "numbers") {
+      drawDigitGlyph(dCtx, w, h, String(d), state.fonts.defaultSize, state.fonts.defaultWeight, fontFamily, state.fonts.defaultOutline, state.fonts.defaultShadow);
+    }
+
+    if ((isInstafade || isTriple) && state.circle.overlayAboveNumber) {
+      const scaled = { ...state, circle: { ...state.circle, diameter2x: Math.round(state.circle.diameter2x * (256 / 236)) } };
+      drawCircleOverlay(dCtx, w, scaled);
+    }
+
+    canvases.set(`default-${d}`, dc);
+  }
+
+  // 3. Score / Combo / Lazer PP numbers
+  const scoreChars = [
+    ["0", "0"], ["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"],
+    ["5", "5"], ["6", "6"], ["7", "7"], ["8", "8"], ["9", "9"],
+    ["dot", "."], ["comma", ","], ["percent", "%"], ["x", "x"],
+  ];
+  for (const [key, ch] of scoreChars) {
+    const [sc, sCtx] = makeCanvas(64, 88);
+    drawDigitGlyph(sCtx, 64, 88, ch, state.fonts.scoreSize, 700, fontFamily, 4, 4);
+    canvases.set(`score-${key}`, sc);
+  }
+  if (state.meta.includeLazerSprites) {
+    const [pp, ppCtx] = makeCanvas(96, 88);
+    drawDigitGlyph(ppCtx, 96, 88, "pp", Math.round(state.fonts.scoreSize * 0.72), 700, fontFamily, 4, 4);
+    canvases.set("score-pp", pp);
+  }
+
+  // 4. Cursor, trail, cursormiddle, followpoints
+  const cs = state.cursor.size2x;
+  const [cur, curCtx] = makeCanvas(cs, cs);
+  const cc = cs / 2;
+  const glow = curCtx.createRadialGradient(cc, cc, state.cursor.coreRadius * 0.5, cc, cc, cc - 4);
+  glow.addColorStop(0, state.cursor.color);
+  glow.addColorStop(1, "rgba(0,0,0,0)");
+  curCtx.fillStyle = glow;
+  curCtx.beginPath();
+  curCtx.arc(cc, cc, cc - 4, 0, Math.PI * 2);
+  curCtx.fill();
+
+  curCtx.strokeStyle = state.cursor.color;
+  curCtx.lineWidth = state.cursor.ringWidth;
+  curCtx.beginPath();
+  curCtx.arc(cc, cc, cc * 0.52, 0, Math.PI * 2);
+  curCtx.stroke();
+
+  curCtx.fillStyle = state.cursor.coreColor;
+  curCtx.beginPath();
+  curCtx.arc(cc, cc, state.cursor.coreRadius, 0, Math.PI * 2);
+  curCtx.fill();
+  canvases.set("cursor", cur);
+
+  const ts = state.cursor.trailSize2x;
+  const [tr, trCtx] = makeCanvas(ts, ts);
+  const tg = trCtx.createRadialGradient(ts / 2, ts / 2, 1, ts / 2, ts / 2, ts / 2);
+  tg.addColorStop(0, state.cursor.color);
+  tg.addColorStop(1, "rgba(0,0,0,0)");
+  trCtx.fillStyle = tg;
+  trCtx.beginPath();
+  trCtx.arc(ts / 2, ts / 2, ts / 2, 0, Math.PI * 2);
+  trCtx.fill();
+  canvases.set("cursortrail", tr);
+
+  if (state.cursor.trailMode === "long_additive") {
+    const [cm, cmCtx] = makeCanvas(cs, cs);
+    cmCtx.fillStyle = state.cursor.coreColor;
+    cmCtx.beginPath();
+    cmCtx.arc(cc, cc, Math.max(4, state.cursor.coreRadius * 0.55), 0, Math.PI * 2);
+    cmCtx.fill();
+    canvases.set("cursormiddle", cm);
+  }
+
+  for (let i = 0; i < state.cursor.followpointFrames; i++) {
+    const [fp, fpCtx] = makeCanvas(160, 24);
+    const alpha = 0.25 + 0.65 * Math.sin((i / Math.max(1, state.cursor.followpointFrames - 1)) * Math.PI);
+    const fg = fpCtx.createLinearGradient(0, 12, 160, 12);
+    fg.addColorStop(0, "rgba(255,255,255,0)");
+    fg.addColorStop(0.5, state.cursor.followpointColor);
+    fg.addColorStop(1, "rgba(255,255,255,0)");
+    fpCtx.globalAlpha = alpha;
+    fpCtx.fillStyle = fg;
+    fpCtx.fillRect(10, 9, 140, 6);
+    canvases.set(`followpoint-${i}`, fp);
+  }
+
+  // 5. Slider ball, follow circle, score point, reverse arrow
+  const [sb, sbCtx] = makeCanvas(128, 128);
+  sbCtx.strokeStyle = "#ffffff";
+  sbCtx.lineWidth = 8;
+  sbCtx.beginPath();
+  sbCtx.arc(64, 64, 52, 0, Math.PI * 2);
+  sbCtx.stroke();
+  canvases.set("sliderb0", sb);
+
+  const [sfc, sfcCtx] = makeCanvas(256, 256);
+  sfcCtx.strokeStyle = `rgba(255,255,255,${state.hud.sliderFollowOpacity})`;
+  sfcCtx.lineWidth = 6;
+  sfcCtx.beginPath();
+  sfcCtx.arc(128, 128, 118, 0, Math.PI * 2);
+  sfcCtx.stroke();
+  canvases.set("sliderfollowcircle", sfc);
+
+  const [ssp, sspCtx] = makeCanvas(32, 32);
+  sspCtx.fillStyle = "#ffffff";
+  sspCtx.beginPath();
+  sspCtx.arc(16, 16, 6, 0, Math.PI * 2);
+  sspCtx.fill();
+  canvases.set("sliderscorepoint", ssp);
+
+  const [ra, raCtx] = makeCanvas(256, 256);
+  raCtx.strokeStyle = "#ffffff";
+  raCtx.lineWidth = 14;
+  raCtx.lineCap = "round";
+  raCtx.lineJoin = "round";
+  raCtx.beginPath();
+  raCtx.moveTo(110, 88);
+  raCtx.lineTo(154, 128);
+  raCtx.lineTo(110, 168);
+  raCtx.stroke();
+  canvases.set("reversearrow", ra);
+
+  // 6. Healthbar (scorebar-bg + scorebar-colour + scorebar-marker)
+  const bgW = state.hud.widescreenFrame ? 2732 : 840;
+  const bgH = state.hud.widescreenFrame ? 1536 : 120;
+  const [hbg, hbgCtx] = makeCanvas(bgW, bgH);
+  hbgCtx.fillStyle = state.hud.bgColor;
+  hbgCtx.beginPath();
+  hbgCtx.roundRect(12, 12, 760, 56, 14);
+  hbgCtx.fill();
+  hbgCtx.strokeStyle = state.hud.accent;
+  hbgCtx.lineWidth = 4;
+  hbgCtx.stroke();
+  hbgCtx.fillStyle = "#ffffff";
+  hbgCtx.font = `700 22px ${fontFamily}`;
+  hbgCtx.fillText(state.hud.username || "Player", 28, 96);
+  if (state.hud.widescreenFrame) {
+    hbgCtx.strokeStyle = "rgba(255,255,255,0.16)";
+    hbgCtx.lineWidth = 4;
+    hbgCtx.strokeRect(340, 150, 2052, 1236);
+  }
+  canvases.set("scorebar-bg", hbg);
+
+  const [hcol, hcolCtx] = makeCanvas(736, 36);
+  const hgrad = hcolCtx.createLinearGradient(0, 0, 736, 0);
+  hgrad.addColorStop(0, state.hud.accent);
+  hgrad.addColorStop(1, "#58c4ff");
+  hcolCtx.fillStyle = hgrad;
+  hcolCtx.beginPath();
+  hcolCtx.roundRect(0, 0, 736, 36, 10);
+  hcolCtx.fill();
+  canvases.set("scorebar-colour", hcol);
+
+  const [hmk, hmkCtx] = makeCanvas(40, 40);
+  hmkCtx.fillStyle = "#ffffff";
+  hmkCtx.beginPath();
+  hmkCtx.arc(20, 20, 10, 0, Math.PI * 2);
+  hmkCtx.fill();
+  canvases.set("scorebar-marker", hmk);
+
+  // 7. Judgements + osu!lazer sliderendmiss / slidertickmiss
+  const judgements = [
+    ["hit300", state.hud.judgementStyle === "hidden300" ? "" : "300", "#58c4ff"],
+    ["hit100", "100", "#56e39f"],
+    ["hit50", "50", "#ffce6b"],
+    ["hit0", "X", "#ff5268"],
+  ];
+  for (const [name, label, color] of judgements) {
+    const [jc, jCtx] = makeCanvas(160, 96);
+    if (label) {
+      jCtx.font = `800 54px ${fontFamily}`;
+      jCtx.textAlign = "center";
+      jCtx.textBaseline = "middle";
+      jCtx.fillStyle = color;
+      jCtx.fillText(label, 80, 48);
+    }
+    canvases.set(name, jc);
+  }
+
+  if (state.meta.includeLazerSprites) {
+    for (const [name, sym] of [["sliderendmiss", "·"], ["slidertickmiss", "×"]]) {
+      const [lc, lCtx] = makeCanvas(64, 64);
+      lCtx.font = `800 42px ${fontFamily}`;
+      lCtx.textAlign = "center";
+      lCtx.textBaseline = "middle";
+      lCtx.fillStyle = "#ff5268";
+      lCtx.fillText(sym, 32, 32);
+      canvases.set(name, lc);
+    }
+  }
+
+  // Convert to PNG byte map (@2x + optional SD 1x), honoring imported overrides
+  const files = new Map();
+  for (const [base, canvas2x] of canvases.entries()) {
+    const name2x = `${base}@2x.png`;
+    const name1x = `${base}.png`;
+    files.set(name2x, state.overrides.has(name2x) ? state.importedFiles.get(name2x) : await canvasToPngBytes(canvas2x));
+    if (state.meta.includeSD) {
+      files.set(name1x, state.overrides.has(name1x) ? state.importedFiles.get(name1x) : await canvasToPngBytes(downsampleHalf(canvas2x)));
+    }
+  }
+  return { canvases, files };
+}
