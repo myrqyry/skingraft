@@ -1,4 +1,5 @@
 import { hexToRgbTuple } from "./ini.js";
+import { resolveImportedBytes } from "./mixer.js";
 
 function makeCanvas(w, h) {
   const c = document.createElement("canvas");
@@ -20,6 +21,16 @@ function downsampleHalf(srcCanvas) {
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(srcCanvas, 0, 0, w, h);
   return c;
+}
+
+async function imageBytesToCanvas(bytes) {
+  try {
+    const bmp = await createImageBitmap(new Blob([bytes]));
+    const [c, ctx] = makeCanvas(bmp.width, bmp.height);
+    ctx.drawImage(bmp, 0, 0);
+    bmp.close();
+    return c;
+  } catch { return null; }
 }
 
 function drawCircleBase(ctx, size, state, tintRgb = [255, 255, 255]) {
@@ -355,10 +366,18 @@ export async function generateAllSprites(state) {
   for (const [base, canvas2x] of canvases.entries()) {
     const name2x = `${base}@2x.png`;
     const name1x = `${base}.png`;
-    files.set(name2x, state.overrides.has(name2x) ? state.importedFiles.get(name2x) : await canvasToPngBytes(canvas2x));
+    files.set(name2x, resolveImportedBytes(state, name2x) ?? await canvasToPngBytes(canvas2x));
     if (state.meta.includeSD) {
-      files.set(name1x, state.overrides.has(name1x) ? state.importedFiles.get(name1x) : await canvasToPngBytes(downsampleHalf(canvas2x)));
+      files.set(name1x, resolveImportedBytes(state, name1x) ?? await canvasToPngBytes(downsampleHalf(canvas2x)));
     }
+  }
+
+  // Replace preview/sheet canvases with the chosen imported images so the live preview matches the mix
+  for (const base of [...canvases.keys()]) {
+    const srcBytes = resolveImportedBytes(state, `${base}@2x.png`) ?? resolveImportedBytes(state, `${base}.png`);
+    if (!srcBytes) continue;
+    const decoded = await imageBytesToCanvas(srcBytes);
+    if (decoded) canvases.set(base, decoded);
   }
   return { canvases, files };
 }

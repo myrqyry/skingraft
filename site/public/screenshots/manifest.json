@@ -6,7 +6,7 @@
     "alt": "SkinCraft gameplay preview canvas alongside hitcircle configuration controls",
     "width": 2560,
     "height": 1440,
-    "sha256": "3b0030d2a37748ef730cd3c733ac6373920eae509e9a19ba009f53811e73cb68",
+    "sha256": "0cd80328a30ccbedaa7a98cb87cdaf2a5198bd2066e03f1a132f5e44a020d9a9",
     "capture_mode": "ci_automated",
     "command_or_route": "/?frozen=1"
   },
@@ -17,7 +17,7 @@
     "alt": "Sprite sheet grid showing @2x PNG assets generated in the browser",
     "width": 2560,
     "height": 1440,
-    "sha256": "9c6b7bac78bbc0bedb8f48f8899391ef27b3f5491ca16de350b18d6f9701e668",
+    "sha256": "7e5757f782197445e12ed5269fb812152cbe654088ded423ed69395fc41a0a3a",
     "capture_mode": "ci_automated",
     "command_or_route": "/?frozen=1#sheet"
   },
@@ -28,7 +28,7 @@
     "alt": "Side-by-side skin.ini and skininfo.json configuration preview",
     "width": 2560,
     "height": 1440,
-    "sha256": "215f1ae10960069b321f25c4943b077e6fc6036922d13a7aa1b28547bd681fec",
+    "sha256": "f511b5a27e6ad775e782cf54c34b6a4ebf050199626385647a65289bb9ce0ba5",
     "capture_mode": "ci_automated",
     "command_or_route": "/?frozen=1#ini"
   }

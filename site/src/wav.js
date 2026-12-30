@@ -31,6 +31,17 @@ function synthTone(durSec, fn) {
   return out;
 }
 
+const HITSOUND_SUFFIXES = ["hitnormal", "hitclap", "hitfinish", "hitwhistle", "slidertick", "sliderslide", "sliderwhistle"];
+
+export function hitsoundFileNames() {
+  const names = [];
+  for (const set of ["normal", "soft", "drum"]) {
+    for (const suffix of HITSOUND_SUFFIXES) names.push(`${set}-${suffix}.wav`);
+  }
+  names.push("combobreak.wav", "spinnerbonus.wav");
+  return names;
+}
+
 export function generateHitsounds(state) {
   const vol = state.audio.volume;
   const soft = state.audio.preset === "soft_thock";
@@ -64,16 +75,20 @@ export function generateHitsounds(state) {
   }));
 
   const silent = encodeWav(new Float32Array(256));
+  const perSet = {
+    hitnormal,
+    hitclap,
+    hitfinish,
+    hitwhistle,
+    slidertick,
+    sliderslide: state.meta.silentSliderSlides ? silent : slidertick,
+    sliderwhistle: state.meta.silentSliderSlides ? silent : hitwhistle,
+  };
   const files = new Map();
-
   for (const set of ["normal", "soft", "drum"]) {
-    files.set(`${set}-hitnormal.wav`, hitnormal);
-    files.set(`${set}-hitclap.wav`, hitclap);
-    files.set(`${set}-hitfinish.wav`, hitfinish);
-    files.set(`${set}-hitwhistle.wav`, hitwhistle);
-    files.set(`${set}-slidertick.wav`, slidertick);
-    files.set(`${set}-sliderslide.wav`, state.meta.silentSliderSlides ? silent : slidertick);
-    files.set(`${set}-sliderwhistle.wav`, state.meta.silentSliderSlides ? silent : hitwhistle);
+    for (const [name, buf] of Object.entries(perSet)) {
+      files.set(`${set}-${name}.wav`, buf);
+    }
   }
 
   files.set("combobreak.wav", encodeWav(synthTone(0.28, (t) => {

@@ -69,17 +69,15 @@ export const DEFAULT_STATE = {
     preset: "clean_click", // clean_click | soft_thock | crisp_synth
     volume: 0.8,
   },
-  importedFiles: new Map(), // filename -> Uint8Array (for .osk mixing + lazer JSON passthrough)
-  overrides: new Set(),     // filenames kept from importedFiles instead of procedural output
+  imports: [],              // imported skins: [{ id, name, author, files, ini, provenance }]
+  sources: new Map(),       // filename -> import id (absent = procedural generated / excluded)
+  iniOverrides: new Map(),  // "Section::Key" -> { section, key, value, importId }
 };
 
 export function cloneState(s = DEFAULT_STATE) {
-  const copy = structuredClone({
-    ...s,
-    importedFiles: undefined,
-    overrides: undefined,
-  });
-  copy.importedFiles = new Map(s.importedFiles || []);
-  copy.overrides = new Set(s.overrides || []);
+  const copy = structuredClone({ ...s, imports: undefined, sources: undefined, iniOverrides: undefined });
+  copy.imports = [];
+  copy.sources = new Map(s.sources || []);
+  copy.iniOverrides = new Map(s.iniOverrides || []);
   return copy;
 }

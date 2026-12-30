@@ -35,6 +35,7 @@ jobs:
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm showcase:capture
       - run: pnpm showcase:verify
+      - run: pnpm mixer:verify
       - run: pnpm showcase:build
 
       - name: Smoke-check built dist/ under repo subpath

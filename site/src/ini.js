@@ -55,34 +55,49 @@ export function buildSkinIni(state) {
     ? Math.round((state.circle.diameter2x * 1.25) / 2) // 100% of SD baked circle width
     : state.fonts.hitCircleOverlap;
 
-  const lines = [
-    "[General]",
-    `Name: ${state.meta.name}`,
-    `Author: ${state.meta.author}`,
-    `Version: ${state.meta.version}`,
-    "AnimationFramerate: 60",
-    `CursorRotate: ${state.cursor.rotate ? 1 : 0}`,
-    `CursorExpand: ${state.cursor.expand ? 1 : 0}`,
-    `CursorCentre: ${state.cursor.centre ? 1 : 0}`,
-    `HitCircleOverlayAboveNumber: ${state.circle.overlayAboveNumber ? 1 : 0}`,
-    "SliderBallFlip: 0",
-    `AllowSliderBallTint: ${state.colors.allowSliderBallTint ? 1 : 0}`,
-    "LayeredHitSounds: 1",
-    "",
-    "[Colours]",
-    ...combos.map((c, idx) => `Combo${idx + 1}: ${hexToRgbTuple(c, state.colors).join(",")}`),
-    `SliderBorder: ${hexToRgbTuple(state.colors.sliderBorder).join(",")}`,
-    `SliderTrackOverride: ${hexToRgbTuple(state.colors.sliderTrack).join(",")}`,
-    "",
-    "[Fonts]",
-    "HitCirclePrefix: default",
-    `HitCircleOverlap: ${overlap}`,
-    "ScorePrefix: score",
-    `ScoreOverlap: ${state.fonts.scoreOverlap}`,
-    "ComboPrefix: score",
-    `ComboOverlap: ${state.fonts.scoreOverlap}`,
-    "",
-  ];
+  const sections = new Map();
+  const put = (section, key, value) => {
+    if (!sections.has(section)) sections.set(section, []);
+    sections.get(section).push([key, String(value)]);
+  };
+
+  put("General", "Name", state.meta.name);
+  put("General", "Author", state.meta.author);
+  put("General", "Version", state.meta.version);
+  put("General", "AnimationFramerate", 60);
+  put("General", "CursorRotate", state.cursor.rotate ? 1 : 0);
+  put("General", "CursorExpand", state.cursor.expand ? 1 : 0);
+  put("General", "CursorCentre", state.cursor.centre ? 1 : 0);
+  put("General", "HitCircleOverlayAboveNumber", state.circle.overlayAboveNumber ? 1 : 0);
+  put("General", "SliderBallFlip", 0);
+  put("General", "AllowSliderBallTint", state.colors.allowSliderBallTint ? 1 : 0);
+  put("General", "LayeredHitSounds", 1);
+
+  combos.forEach((c, idx) => put("Colours", `Combo${idx + 1}`, hexToRgbTuple(c, state.colors).join(",")));
+  put("Colours", "SliderBorder", hexToRgbTuple(state.colors.sliderBorder).join(","));
+  put("Colours", "SliderTrackOverride", hexToRgbTuple(state.colors.sliderTrack).join(","));
+
+  put("Fonts", "HitCirclePrefix", "default");
+  put("Fonts", "HitCircleOverlap", overlap);
+  put("Fonts", "ScorePrefix", "score");
+  put("Fonts", "ScoreOverlap", state.fonts.scoreOverlap);
+  put("Fonts", "ComboPrefix", "score");
+  put("Fonts", "ComboOverlap", state.fonts.scoreOverlap);
+
+  for (const [, ov] of state.iniOverrides || []) {
+    if (!sections.has(ov.section)) sections.set(ov.section, []);
+    const list = sections.get(ov.section);
+    const existing = list.findIndex(([k]) => k === ov.key);
+    if (existing >= 0) list[existing] = [ov.key, String(ov.value)];
+    else list.push([ov.key, String(ov.value)]);
+  }
+
+  const lines = [];
+  for (const [section, entries] of sections) {
+    lines.push(`[${section}]`);
+    for (const [key, value] of entries) lines.push(`${key}: ${value}`);
+    lines.push("");
+  }
   return lines.join("\r\n");
 }
 

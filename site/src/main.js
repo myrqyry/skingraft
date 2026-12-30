@@ -1,9 +1,10 @@
 import { DEFAULT_STATE, cloneState } from "./state.js";
 import { buildZip, readZip } from "./zip.js";
 import { buildSkinIni, buildSkinInfoJson } from "./ini.js";
-import { generateHitsounds } from "./wav.js";
+import { generateHitsounds, hitsoundFileNames } from "./wav.js";
 import { generateAllSprites } from "./generators.js";
 import { startPreview } from "./preview.js";
+import { createImport, applyImportDefaults, removeImport, resolveImportedBytes, buildExportCredits, isMixableAsset, categorizeFile, iniOverrideKey } from "./mixer.js";
 
 let state = cloneState(DEFAULT_STATE);
 let currentSprites = new Map();
@@ -205,34 +206,186 @@ function renderTabControls() {
       ]),
     );
   } else if (activeTab === "mixer") {
-    const info = document.createElement("p");
-    info.style.fontSize = "0.82rem";
-    info.style.color = "var(--muted)";
-    info.textContent = `Imported files preserved for mixing: ${state.importedFiles.size} (${state.overrides.size} active sprite overrides).`;
-    host.append(group("Imported .osk Mixer", [info]));
+    host.append(...renderMixerControls());
   }
 }
 
+function activateTab(tab) {
+  activeTab = tab;
+  document.querySelectorAll(".tab").forEach((t) => {
+    const active = t.dataset.tab === tab;
+    t.classList.toggle("active", active);
+    t.setAttribute("aria-selected", String(active));
+  });
+  renderTabControls();
+}
+
+function generatedSurfaceNames() {
+  const names = new Set(currentPngFiles.keys());
+  if (state.meta.includeHitsounds) {
+    for (const n of hitsoundFileNames(state)) names.add(n);
+  }
+  return names;
+}
+
+function renderMixerControls() {
+  const nodes = [];
+  if (!state.imports.length) {
+    const info = document.createElement("p");
+    info.className = "mix-note";
+    info.textContent = "No skins imported yet. Use Import .osk in the top bar to add skins, then mix their elements into the procedural skin below.";
+    nodes.push(group("Imported Skins", [info]));
+    return nodes;
+  }
+  const surface = generatedSurfaceNames();
+  for (const imp of state.imports) {
+    nodes.push(renderImportPanel(imp, surface));
+  }
+  return nodes;
+}
+
+function renderImportPanel(imp, surface) {
+  const g = document.createElement("div");
+  g.className = "group";
+
+  const head = document.createElement("div");
+  head.className = "mix-import-head";
+  const title = document.createElement("strong");
+  title.textContent = imp.name;
+  const meta = document.createElement("span");
+  meta.className = "mix-meta";
+  meta.textContent = `${imp.files.size} files${imp.author ? ` · by ${imp.author}` : ""}`;
+  const remove = document.createElement("button");
+  remove.className = "btn btn-small";
+  remove.type = "button";
+  remove.textContent = "Remove";
+  remove.dataset.mixRemove = imp.id;
+  remove.addEventListener("click", () => {
+    removeImport(state, imp.id);
+    rebuildAssets().then(() => renderTabControls());
+  });
+  head.append(title, meta, remove);
+  g.appendChild(head);
+
+  const byCategory = new Map();
+  for (const [name] of imp.files) {
+    if (!isMixableAsset(name)) continue;
+    const cat = categorizeFile(name);
+    if (!byCategory.has(cat)) byCategory.set(cat, []);
+    byCategory.get(cat).push(name);
+  }
+  for (const [cat, names] of byCategory) {
+    names.sort();
+    const details = document.createElement("details");
+    details.className = "mix-category";
+    const summary = document.createElement("summary");
+    const used = names.filter((n) => state.sources.get(n) === imp.id).length;
+    summary.textContent = `${cat} — ${used}/${names.length} mixed`;
+    details.appendChild(summary);
+    for (const name of names) details.appendChild(renderMixFileRow(imp, name, surface));
+    g.appendChild(details);
+  }
+
+  for (const [section, props] of imp.ini) {
+    const rows = [...props.entries()].filter(([key]) => !(section.toLowerCase() === "general" && ["name", "author", "version"].includes(key.toLowerCase())));
+    if (!rows.length) continue;
+    const details = document.createElement("details");
+    details.className = "mix-category";
+    const summary = document.createElement("summary");
+    const applied = rows.filter(([key]) => state.iniOverrides.has(iniOverrideKey(section, key))).length;
+    summary.textContent = `skin.ini [${section}] — ${applied}/${rows.length} applied`;
+    const applyAll = document.createElement("button");
+    applyAll.className = "btn btn-small";
+    applyAll.type = "button";
+    applyAll.textContent = "Apply whole section";
+    applyAll.addEventListener("click", () => {
+      for (const [key, value] of rows) {
+        state.iniOverrides.set(iniOverrideKey(section, key), { section, key, value, importId: imp.id });
+      }
+      rebuildAssets().then(() => renderTabControls());
+    });
+    details.appendChild(summary);
+    details.appendChild(applyAll);
+    for (const [key, value] of rows) details.appendChild(renderSettingRow(imp, section, key, value));
+    g.appendChild(details);
+  }
+  return g;
+}
+
+function renderMixFileRow(imp, name, surface) {
+  const row = document.createElement("div");
+  row.className = "mix-file-row";
+  const label = document.createElement("span");
+  label.className = "mix-file-name";
+  label.textContent = name;
+  label.title = name;
+  const sel = document.createElement("select");
+  sel.dataset.mixFile = name;
+  const noneLabel = surface.has(name) ? "Procedural (SkinCraft)" : "Excluded";
+  const options = [["", noneLabel]];
+  for (const other of state.imports) {
+    if (other.files.has(name)) options.push([other.id, other.name]);
+  }
+  for (const [val, text] of options) {
+    const o = document.createElement("option");
+    o.value = val;
+    o.textContent = text;
+    if ((state.sources.get(name) || "") === val) o.selected = true;
+    sel.appendChild(o);
+  }
+  sel.addEventListener("change", () => {
+    if (sel.value) state.sources.set(name, sel.value);
+    else state.sources.delete(name);
+    rebuildAssets();
+  });
+  row.append(label, sel);
+  return row;
+}
+
+function renderSettingRow(imp, section, key, value) {
+  const row = document.createElement("label");
+  row.className = "mix-setting-row";
+  const cb = document.createElement("input");
+  cb.type = "checkbox";
+  cb.dataset.mixKey = iniOverrideKey(section, key);
+  cb.checked = state.iniOverrides.has(iniOverrideKey(section, key));
+  cb.addEventListener("change", () => {
+    if (cb.checked) {
+      state.iniOverrides.set(iniOverrideKey(section, key), { section, key, value, importId: imp.id });
+    } else {
+      state.iniOverrides.delete(iniOverrideKey(section, key));
+    }
+    rebuildAssets();
+  });
+  const kv = document.createElement("span");
+  kv.textContent = `${key}: ${value}`;
+  kv.title = `${key}: ${value}`;
+  row.append(cb, kv);
+  return row;
+}
+
 async function exportOsk() {
-  const entries = [];
-  entries.push({ name: "skin.ini", data: new TextEncoder().encode(buildSkinIni(state)) });
-  if (state.meta.lazerCompatible) {
-    entries.push({ name: "skininfo.json", data: new TextEncoder().encode(buildSkinInfoJson(state)) });
-  }
-  for (const [name, data] of currentPngFiles.entries()) {
-    entries.push({ name, data });
-  }
+  const output = new Map();
+  for (const [name, data] of currentPngFiles.entries()) output.set(name, data);
   if (state.meta.includeHitsounds) {
     for (const [name, data] of generateHitsounds(state).entries()) {
-      entries.push({ name, data: state.overrides.has(name) ? state.importedFiles.get(name) : data });
+      output.set(name, resolveImportedBytes(state, name) ?? data);
     }
   }
-  // Preserve osu!lazer layout JSONs (MainHUDComponents.json, Playfield.json, SongSelect.json) if imported
-  for (const lazerJson of ["MainHUDComponents.json", "Playfield.json", "SongSelect.json"]) {
-    if (state.importedFiles.has(lazerJson)) {
-      entries.push({ name: lazerJson, data: state.importedFiles.get(lazerJson) });
-    }
+  for (const [name, importId] of state.sources) {
+    if (output.has(name)) continue;
+    const imp = state.imports.find((i) => i.id === importId);
+    const data = imp?.files.get(name);
+    if (data) output.set(name, data);
   }
+  output.set("skin.ini", new TextEncoder().encode(buildSkinIni(state)));
+  if (state.meta.lazerCompatible) {
+    output.set("skininfo.json", new TextEncoder().encode(buildSkinInfoJson(state)));
+  }
+  const credits = await buildExportCredits(state, output);
+  if (credits) output.set("credits.ini", new TextEncoder().encode(credits));
+
+  const entries = [...output.entries()].map(([name, data]) => ({ name, data }));
   const blob = buildZip(entries);
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
@@ -290,12 +443,7 @@ function closeLightbox() {
 
 function wireEvents() {
   document.querySelectorAll(".tab").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".tab").forEach((t) => { t.classList.remove("active"); t.setAttribute("aria-selected", "false"); });
-      btn.classList.add("active"); btn.setAttribute("aria-selected", "true");
-      activeTab = btn.dataset.tab;
-      renderTabControls();
-    });
+    btn.addEventListener("click", () => activateTab(btn.dataset.tab));
   });
 
   document.querySelectorAll(".chip").forEach((btn) => {
@@ -313,7 +461,7 @@ function wireEvents() {
 
   el("exportOskBtn").addEventListener("click", exportOsk);
   el("exportPresetBtn").addEventListener("click", () => {
-    const serializable = { ...state, importedFiles: undefined, overrides: undefined };
+    const serializable = { ...state, imports: undefined, sources: undefined, iniOverrides: undefined };
     const blob = new Blob([JSON.stringify(serializable, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -322,14 +470,25 @@ function wireEvents() {
   });
 
   el("importOskInput").addEventListener("change", async (e) => {
-    const f = e.target.files?.[0];
-    if (!f) return;
-    const files = await readZip(await f.arrayBuffer());
-    state.importedFiles = files;
-    state.overrides = new Set([...files.keys()].filter((k) => k.endsWith(".png") || k.endsWith(".wav")));
-    activeTab = "mixer";
-    renderTabControls();
-    rebuildAssets();
+    const list = [...(e.target.files || [])];
+    e.target.value = "";
+    if (!list.length) return;
+    let imported = 0;
+    for (const f of list) {
+      try {
+        const files = await readZip(await f.arrayBuffer());
+        const imp = createImport(f.name, files);
+        state.imports.push(imp);
+        applyImportDefaults(state, imp);
+        imported++;
+      } catch (err) {
+        console.error(`Failed to import ${f.name}`, err);
+        el("statusBadge").textContent = `Import failed: ${f.name}`;
+      }
+    }
+    if (!imported) return;
+    await rebuildAssets();
+    activateTab("mixer");
   });
 
   el("importPresetInput").addEventListener("change", async (e) => {
@@ -337,8 +496,8 @@ function wireEvents() {
     if (!f) return;
     const parsed = JSON.parse(await f.text());
     state = cloneState({ ...DEFAULT_STATE, ...parsed });
+    await rebuildAssets();
     renderTabControls();
-    rebuildAssets();
   });
 
   el("copyIniBtn").addEventListener("click", () => navigator.clipboard?.writeText(el("iniPreview").textContent));

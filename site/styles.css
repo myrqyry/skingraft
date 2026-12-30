@@ -109,8 +109,21 @@ html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); f
 .lb-close { right: 10px; }
 .lb-prev { left: 10px; top: 50%; }
 .lb-next { right: 10px; top: 50%; }
+.mix-note { margin: 0; font-size: 0.8rem; color: var(--muted); }
+.mix-import-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.mix-import-head strong { font-size: 0.86rem; }
+.mix-import-head .btn { margin-left: auto; }
+.mix-meta { font-size: 0.74rem; color: var(--muted); }
+.mix-category { border: 1px solid var(--border); border-radius: 8px; background: var(--bg); padding: 6px 8px; margin-top: 6px; }
+.mix-category summary { cursor: pointer; font-size: 0.78rem; font-weight: 600; color: var(--text); }
+.mix-file-row, .mix-setting-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; font-size: 0.76rem; }
+.mix-file-name { flex: 1; font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mix-setting-row span { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mix-file-row select, .mix-setting-row select { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; font-size: 0.74rem; max-width: 150px; }
+.mix-setting-row input { accent-color: var(--accent); }
 @media (max-width: 960px) {
   .workspace { grid-template-columns: 1fr; }
   .sidebar { border-right: 0; border-bottom: 1px solid var(--border); }
   .code-split { grid-template-columns: 1fr; }
+  .mix-file-row select, .mix-setting-row select { max-width: 120px; }
 }
