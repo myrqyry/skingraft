@@ -1,4 +1,4 @@
-# SkinCraft
+# SkinGraft
 
 Zero-backend browser studio for building `osu!stable` and `osu!lazer` skins. Generates `@2x` HD and SD PNG sprites (256×256 hitcircles, instafade `default-1..9` digits, cursor, and healthbar/HUD assets), synthesized WAV hitsounds, synchronized `skin.ini` (v2.7) and `skininfo.json` descriptors, and import/export `.osk` packages entirely client-side.
 
@@ -40,7 +40,7 @@ All scripts are defined in `package.json`:
 
 ## Mixing imported skins
 
-Imported `.osk` files appear in the **Mixer & Files** tab, where each file can be sourced procedurally or from any imported skin. Exports include the union of imported + procedural files (nothing imported is silently dropped), imported `skin.ini` settings can be applied on top of generated settings, and exports generate `credits.ini` attributing every imported file to its source skin (including prior authors when re-importing mixed skins). Desktop-only features (skins-folder discovery, delete/hide) are intentionally out of scope — SkinCraft stays zero-backend and client-side.
+Imported `.osk` files appear in the **Mixer & Files** tab, where each file can be sourced procedurally or from any imported skin. Exports include the union of imported + procedural files (nothing imported is silently dropped), imported `skin.ini` settings can be applied on top of generated settings, and exports generate `credits.ini` attributing every imported file to its source skin (including prior authors when re-importing mixed skins). Desktop-only features (skins-folder discovery, delete/hide) are intentionally out of scope — SkinGraft stays zero-backend and client-side.
 
 ## Deployment
 

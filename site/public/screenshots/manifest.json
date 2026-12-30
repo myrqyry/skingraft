@@ -3,10 +3,10 @@
     "file": "hero-studio.png",
     "title": "Interactive Gameplay & Circle Studio",
     "caption": "Live 16:9 playfield rendering multiplicative combo colors, slider bodies, approach circle, and healthbar.",
-    "alt": "SkinCraft gameplay preview canvas alongside hitcircle configuration controls",
+    "alt": "SkinGraft gameplay preview canvas alongside hitcircle configuration controls",
     "width": 2560,
     "height": 1440,
-    "sha256": "0cd80328a30ccbedaa7a98cb87cdaf2a5198bd2066e03f1a132f5e44a020d9a9",
+    "sha256": "c7701ea9be4a0c64df0d4e455094d91f4eb18bd7c7158ac7f67a0b13cbc114ed",
     "capture_mode": "ci_automated",
     "command_or_route": "/?frozen=1"
   },
@@ -17,7 +17,7 @@
     "alt": "Sprite sheet grid showing @2x PNG assets generated in the browser",
     "width": 2560,
     "height": 1440,
-    "sha256": "7e5757f782197445e12ed5269fb812152cbe654088ded423ed69395fc41a0a3a",
+    "sha256": "be40976ccb0a2a66516d926620b12a9423a64d311708bb1aea09d50a8e7660b2",
     "capture_mode": "ci_automated",
     "command_or_route": "/?frozen=1#sheet"
   },
@@ -28,7 +28,7 @@
     "alt": "Side-by-side skin.ini and skininfo.json configuration preview",
     "width": 2560,
     "height": 1440,
-    "sha256": "f511b5a27e6ad775e782cf54c34b6a4ebf050199626385647a65289bb9ce0ba5",
+    "sha256": "aebdbba88e3e5c6bcc33184a8f4dace38d274c78a98450ff107bfe6a927c7a25",
     "capture_mode": "ci_automated",
     "command_or_route": "/?frozen=1#ini"
   }

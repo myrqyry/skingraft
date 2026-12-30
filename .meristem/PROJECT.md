@@ -3,7 +3,7 @@
 
 ## Purpose
 
-SkinCraft is a zero-backend browser studio for building `osu!stable` and `osu!lazer` skins. It runs entirely in the browser: generate `@2x` HD and SD PNG sprites (256×256 hitcircles, instafade `default-1..9` digits, cursor, and healthbar/HUD assets), synthesize WAV hitsounds, and produce synchronized `skin.ini` (v2.7) and `skininfo.json` descriptors plus `.osk` import/export.
+SkinGraft is a zero-backend browser studio for building `osu!stable` and `osu!lazer` skins. It runs entirely in the browser: generate `@2x` HD and SD PNG sprites (256×256 hitcircles, instafade `default-1..9` digits, cursor, and healthbar/HUD assets), synthesize WAV hitsounds, and produce synchronized `skin.ini` (v2.7) and `skininfo.json` descriptors plus `.osk` import/export.
 
 ## Invariants
 

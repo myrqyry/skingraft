@@ -135,7 +135,7 @@ async function main() {
     assert(bytesEqual(zip1.get("normal-hitnormal.wav"), ALPHA_WAV), "default export did not use alpha hitsound");
     assert(bytesEqual(zip1.get("cursor@2x.png"), BETA_CURSOR), "beta cursor not passed through");
     assert(bytesEqual(zip1.get("Playfield.json"), BETA_PLAYFIELD), "lazer JSON not passed through");
-    assert(text(zip1.get("skin.ini")).includes("Name: SkinCraft"), "skin.ini missing generated meta");
+    assert(text(zip1.get("skin.ini")).includes("Name: SkinGraft"), "skin.ini missing generated meta");
     assert(!text(zip1.get("skin.ini")).includes("SpinnerFrequencyModulate"), "unapplied imported setting leaked into skin.ini");
     const credits1 = text(zip1.get("credits.ini"));
     assert(credits1.includes('["Original Mix" by "OrigAuthor"]'), "prior credits provenance not preserved");

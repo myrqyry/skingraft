@@ -321,7 +321,7 @@ function renderMixFileRow(imp, name, surface) {
   label.title = name;
   const sel = document.createElement("select");
   sel.dataset.mixFile = name;
-  const noneLabel = surface.has(name) ? "Procedural (SkinCraft)" : "Excluded";
+    const noneLabel = surface.has(name) ? "Procedural (SkinGraft)" : "Excluded";
   const options = [["", noneLabel]];
   for (const other of state.imports) {
     if (other.files.has(name)) options.push([other.id, other.name]);
@@ -465,7 +465,7 @@ function wireEvents() {
     const blob = new Blob([JSON.stringify(serializable, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = "skincraft-preset.json";
+      a.download = "skingraft-preset.json";
     a.click();
   });
 

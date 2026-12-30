@@ -62,7 +62,7 @@ try {
       file: "hero-studio.png",
       title: "Interactive Gameplay & Circle Studio",
       caption: "Live 16:9 playfield rendering multiplicative combo colors, slider bodies, approach circle, and healthbar.",
-      alt: "SkinCraft gameplay preview canvas alongside hitcircle configuration controls",
+      alt: "SkinGraft gameplay preview canvas alongside hitcircle configuration controls",
       route: "/?frozen=1",
       action: async () => {},
     },

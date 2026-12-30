@@ -1,4 +1,4 @@
-name: Deploy SkinCraft Showcase
+name: Deploy SkinGraft Showcase
 
 on:
   push:

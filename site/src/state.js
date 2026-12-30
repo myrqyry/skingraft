@@ -1,7 +1,7 @@
 export const DEFAULT_STATE = {
   meta: {
-    name: "SkinCraft Studio v1.0",
-    author: "SkinCraft",
+    name: "SkinGraft Studio v1.0",
+    author: "SkinGraft",
     version: "2.7",
     lazerCompatible: true,
     includeSD: true,
