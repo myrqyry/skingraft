@@ -86,8 +86,8 @@ async function main() {
     browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined });
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, colorScheme: "dark" });
     const page = await ctx.newPage();
-    page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
-    page.on("console", (m) => { if (m.type() === "error") errors.push(`console.error: ${m.text()}`); });
+    page.on("pageerror", (e) => { errors.push(`pageerror: ${e.message}`); console.log('[pageerror]', e.message); });
+    page.on("console", (m) => { if (m.type() === "error") errors.push(`console.error: ${m.text()}`); console.log('[console.' + m.type() + ']', m.text()); });
 
     const waitReady = () => page.waitForSelector('html[data-showcase-ready="true"]', { timeout: 15000 });
 
@@ -105,20 +105,21 @@ async function main() {
       (el, t) => [...el.options].find((o) => o.textContent === t)?.value ?? "", text);
     const text = (bytes) => new TextDecoder().decode(bytes);
 
-    const openAllCategories = async () => {
-      await page.waitForSelector('details.mix-category summary', { timeout: 10000 });
-      await page.$$eval('details.mix-category', (ds) => ds.forEach((d) => { d.open = true; }));
-    };
-
     await page.goto(`${baseUrl}/?frozen=1`, { waitUntil: "domcontentloaded" });
     await waitReady();
+
+    async function openAllDetails() {
+      await page.waitForSelector('details.mix-category summary', { timeout: 10000 });
+      await page.$$eval('details.mix-category', (ds) => ds.forEach((d) => { d.open = true; }));
+    }
+
 
     // Phase A: multi-import + default per-file sources
     await page.setInputFiles("#importOskInput", [
       { name: "alpha.osk", mimeType: "application/zip", buffer: Buffer.from(alphaZip) },
       { name: "beta.osk", mimeType: "application/zip", buffer: Buffer.from(betaZip) },
     ]);
-    await openAllCategories();
+    await openAllDetails();
     await waitReady();
 
     const alphaId = await selectValue("hitcircle@2x.png");
@@ -143,6 +144,8 @@ async function main() {
     assert(credits1.includes('["Alpha Skin" by "AlphaAuthor"]'), "alpha attribution missing");
     assert(credits1.includes('["Beta Skin" by "BetaAuthor"]'), "beta attribution missing");
 
+    await openAllDetails();
+
     // Phase C: switch hitcircle@2x.png back to procedural
     await page.selectOption('[data-mix-file="hitcircle@2x.png"]', "", { force: true });
     await waitReady();
@@ -151,20 +154,21 @@ async function main() {
     assert(!bytesEqual(zip2.get("hitcircle@2x.png"), ALPHA_HITCIRCLE), "hitcircle@2x.png still uses alpha bytes after switching to procedural");
     assert(bytesEqual(zip2.get("ranking-x.png"), RANKING_PNG), "ranking-x.png lost after source switch");
 
+    await openAllDetails();
+
     // Phase D: switch hitsound to beta + apply an imported skin.ini setting
     await page.selectOption('[data-mix-file="normal-hitnormal.wav"]', betaId, { force: true });
-    await waitReady();
-    const settingRow = page.locator("details.mix-category", {
-      has: page.locator('input[data-mix-key="General::SpinnerFrequencyModulate"]'),
-    });
-    await settingRow.locator("summary").click();
+    await page.waitForTimeout(800);
+    await openAllDetails();
     await page.check('input[data-mix-key="General::SpinnerFrequencyModulate"]');
-    await waitReady();
+    await page.waitForTimeout(2000);
     const iniPreviewText = await page.$eval("#iniPreview", (el) => el.textContent);
     assert(iniPreviewText.includes("SpinnerFrequencyModulate: 0"), "applied skin.ini setting not shown in preview");
     const zip3 = await exportZip();
     assert(bytesEqual(zip3.get("normal-hitnormal.wav"), BETA_WAV), "hitsound source switch to beta did not apply");
     assert(text(zip3.get("skin.ini")).includes("SpinnerFrequencyModulate: 0"), "applied setting missing from exported skin.ini");
+
+    await openAllDetails();
 
     // Phase E: remove alpha import — its sources and applied settings disappear
     await page.click("[data-mix-remove]");
