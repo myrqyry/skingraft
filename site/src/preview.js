@@ -271,16 +271,20 @@ export function startPreview(canvas, getState, getCanvases) {
 
       if (hc && state.circle.fadeMode !== "instafade") {
         // Offscreen multiplicative tint matching osu!stable/lazer
-        const tmp = document.createElement("canvas");
-        tmp.width = 128; tmp.height = 128;
-        const tctx = tmp.getContext("2d");
-        tctx.drawImage(hc, 0, 0, 128, 128);
-        tctx.globalCompositeOperation = "multiply";
-        tctx.fillStyle = `rgb(${r},${g},${b})`;
-        tctx.fillRect(0, 0, 128, 128);
-        tctx.globalCompositeOperation = "destination-in";
-        tctx.drawImage(hc, 0, 0, 128, 128);
-        ctx.drawImage(tmp, n.x - 64, n.y - 64, 128, 128);
+        if (tintCanvas.width !== 128 || tintCanvas.height !== 128) {
+          tintCanvas.width = 128;
+          tintCanvas.height = 128;
+        }
+        tintCtx.globalCompositeOperation = "source-over";
+        tintCtx.clearRect(0, 0, 128, 128);
+        tintCtx.drawImage(hc, 0, 0, 128, 128);
+        tintCtx.globalCompositeOperation = "multiply";
+        tintCtx.fillStyle = `rgb(${r},${g},${b})`;
+        tintCtx.fillRect(0, 0, 128, 128);
+        tintCtx.globalCompositeOperation = "destination-in";
+        tintCtx.drawImage(hc, 0, 0, 128, 128);
+        tintCtx.globalCompositeOperation = "source-over";
+        ctx.drawImage(tintCanvas, n.x - 64, n.y - 64, 128, 128);
       }
 
       const numSprite = sprites.get(`default-${n.num}`);
@@ -340,7 +344,6 @@ export function startPreview(canvas, getState, getCanvases) {
       ctx.beginPath();
       ctx.arc(taiko.hitX, trackY, 150, 0, Math.PI * 2);
       ctx.fill();
-      taiko.flashFinisher *= 0.86;
     }
 
     // Mini drum visual
@@ -362,9 +365,6 @@ export function startPreview(canvas, getState, getCanvases) {
     ctx.lineWidth = 3;
     ctx.stroke();
 
-    taiko.flashDon *= 0.82;
-    taiko.flashKat *= 0.82;
-
     // Hit target ring
     ctx.strokeStyle = "rgba(255,255,255,0.45)";
     ctx.lineWidth = 5;
@@ -372,17 +372,8 @@ export function startPreview(canvas, getState, getCanvases) {
     ctx.arc(taiko.hitX, trackY, 46, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Spawn & scroll notes
-    if (t >= taiko.nextSpawn) {
-      const pattern = ["don", "kat", "don", "don", "kat", "kat", "don", "kat"];
-      const type = pattern[Math.floor(t / 28) % pattern.length];
-      const big = Math.random() < 0.22;
-      taiko.notes.push({ x: w + 60, type, big, hit: false });
-      taiko.nextSpawn = t + 28 + Math.floor(Math.random() * 14);
-    }
-
+    // Draw notes
     for (const n of taiko.notes) {
-      n.x -= 6.5 * frameStep;
       if (n.hit) continue;
       const r = n.big ? 58 : 42;
       const col = n.type === "don" ? donRgb : katRgb;
@@ -399,7 +390,6 @@ export function startPreview(canvas, getState, getCanvases) {
       ctx.arc(n.x, trackY, r - 6, 0, Math.PI * 2);
       ctx.stroke();
     }
-    taiko.notes = taiko.notes.filter((n) => n.x > -80 && !n.hit);
 
     // Judgement & combo
     ctx.fillStyle = "#ffffff";
@@ -408,7 +398,6 @@ export function startPreview(canvas, getState, getCanvases) {
     ctx.fillText(`${taiko.combo}x`, w - 28, 52);
 
     if (taiko.judgeTimer > 0) {
-      taiko.judgeTimer--;
       ctx.textAlign = "center";
       ctx.font = "800 42px system-ui, sans-serif";
       ctx.fillStyle = taiko.lastJudge === "300" ? "#58c4ff" : taiko.lastJudge === "100" ? "#56e39f" : "#ff5268";
@@ -432,47 +421,12 @@ export function startPreview(canvas, getState, getCanvases) {
     if (hbg) ctx.drawImage(hbg, 18, 14, 340, 48);
     if (hcol) ctx.drawImage(hcol, 24, 19, 250, 15);
 
-    // Movement
-    const speed = catchSt.shiftHeld ? 22 : 12;
-    if (catchSt.leftHeld) catchSt.targetX = Math.max(80, catchSt.targetX - speed);
-    if (catchSt.rightHeld) catchSt.targetX = Math.min(w - 80, catchSt.targetX + speed);
-    const lerp = catchSt.shiftHeld ? 0.36 : 0.18;
-    catchSt.catcherX += (catchSt.targetX - catchSt.catcherX) * lerp;
-
-    if (catchSt.shiftHeld) {
-      catchSt.trail.push({ x: catchSt.catcherX, a: 0.7 });
-      if (catchSt.trail.length > 10) catchSt.trail.shift();
-    }
+    // Afterimage trail
     for (const tr of catchSt.trail) {
-      tr.a *= 0.84;
       ctx.fillStyle = rgbStr(hdRgb, tr.a * 0.55);
       ctx.beginPath();
       ctx.roundRect(tr.x - 56, railY - 12, 112, 22, 11);
       ctx.fill();
-    }
-    catchSt.trail = catchSt.trail.filter((tr) => tr.a > 0.04);
-
-    // Spawn fruits
-    if (t >= catchSt.nextSpawn) {
-      const kinds = ["fruit-apple", "fruit-pear", "fruit-grapes", "fruit-orange", "fruit-drop"];
-      const cols = [
-        state.colors.combos[1] || "#ff66aa",
-        state.colors.combos[2] || "#8ae9b4",
-        "#a78bfa",
-        state.colors.combos[3] || "#ffce6b",
-        state.colors.combos[0] || "#58c4ff",
-      ];
-      const idx = Math.floor(Math.random() * kinds.length);
-      catchSt.fruits.push({
-        x: 160 + Math.random() * (w - 320),
-        y: -40,
-        vy: 3.6 + Math.random() * 2.2,
-        kind: kinds[idx],
-        col: hexToRgbTuple(cols[idx], state.colors),
-        r: idx === 4 ? 14 : 28,
-        hyper: Math.random() < 0.16,
-      });
-      catchSt.nextSpawn = t + 26 + Math.floor(Math.random() * 18);
     }
 
     // Rail
@@ -483,9 +437,9 @@ export function startPreview(canvas, getState, getCanvases) {
     ctx.lineTo(w - 80, railY);
     ctx.stroke();
 
-    // Update & draw fruits
+    // Draw fruits
     for (const f of catchSt.fruits) {
-      f.y += f.vy * frameStep;
+      if (f.caught) continue;
       const spr = sprites.get(f.kind);
       if (f.hyper) {
         ctx.strokeStyle = rgbStr(hdRgb, 0.85);
@@ -505,18 +459,7 @@ export function startPreview(canvas, getState, getCanvases) {
         ctx.lineWidth = 3;
         ctx.stroke();
       }
-      if (!f.caught && f.y >= railY - 20 && f.y <= railY + 26 && Math.abs(f.x - catchSt.catcherX) <= 68) {
-        f.caught = true;
-        catchSt.combo++;
-        catchSt.kiaiTimer = f.hyper ? 28 : 10;
-        playHitsound(f.hyper ? "drum-hitfinish.wav" : "normal-hitnormal.wav", state);
-      } else if (!f.caught && f.y > h + 40) {
-        f.caught = true;
-        catchSt.combo = 0;
-        catchSt.failTimer = 18;
-      }
     }
-    catchSt.fruits = catchSt.fruits.filter((f) => !f.caught && f.y <= h + 50);
 
     // Draw catcher
     const catcherKey = catchSt.failTimer > 0
@@ -524,8 +467,6 @@ export function startPreview(canvas, getState, getCanvases) {
       : catchSt.kiaiTimer > 0
         ? "fruit-catcher-kiai"
         : "fruit-catcher-idle";
-    if (catchSt.failTimer > 0) catchSt.failTimer--;
-    if (catchSt.kiaiTimer > 0) catchSt.kiaiTimer--;
 
     const cspr = sprites.get(catcherKey);
     if (cspr) {
@@ -605,7 +546,6 @@ export function startPreview(canvas, getState, getCanvases) {
         g.addColorStop(1, "rgba(0,0,0,0)");
         ctx.fillStyle = g;
         ctx.fillRect(lx, hitY - 220, laneW, 220);
-        mania.flash.set(i, fl * 0.84);
       }
     }
 
@@ -613,15 +553,8 @@ export function startPreview(canvas, getState, getCanvases) {
     ctx.fillStyle = rgbStr(hexToRgbTuple(state.colors.sliderBorder, state.colors), 0.9);
     ctx.fillRect(stageX, hitY - 2, stageW, 5);
 
-    // Spawn & draw notes
-    if (t >= mania.nextSpawn) {
-      const lane = Math.floor(Math.random() * kCount);
-      mania.notes.push({ lane, y: -40, hit: false });
-      mania.nextSpawn = t + (kCount === 7 ? 16 : 20);
-    }
-
+    // Draw notes
     for (const n of mania.notes) {
-      n.y += 7.2 * frameStep;
       if (n.hit) continue;
       const lx = stageX + n.lane * laneW;
       const cx = lx + laneW / 2;
@@ -666,7 +599,6 @@ export function startPreview(canvas, getState, getCanvases) {
         ctx.stroke();
       }
     }
-    mania.notes = mania.notes.filter((n) => !n.hit && n.y < h + 40);
 
     // Keycaps below judgement line
     for (let i = 0; i < kCount; i++) {
@@ -699,11 +631,127 @@ export function startPreview(canvas, getState, getCanvases) {
     ctx.fillText(`${mania.combo}x`, w - 28, 52);
 
     if (mania.judgeTimer > 0) {
-      mania.judgeTimer--;
       ctx.textAlign = "center";
       ctx.font = "800 36px system-ui, sans-serif";
       ctx.fillStyle = mania.lastJudge === "300" ? "#58c4ff" : "#56e39f";
       ctx.fillText(mania.lastJudge, w / 2, 220);
+    }
+  }
+
+  function stepSimulation(step) {
+    if (destroyed || frozen || step <= 0) return;
+    const state = getState();
+    const w = canvas.width;
+    const h = canvas.height;
+    const mode = getActiveMode(state);
+
+    t += step;
+
+    if (mode === "taiko") {
+      if (taiko.flashFinisher > 0.02) taiko.flashFinisher *= Math.pow(0.86, step);
+      else taiko.flashFinisher = 0;
+      taiko.flashDon *= Math.pow(0.82, step);
+      taiko.flashKat *= Math.pow(0.82, step);
+
+      if (t >= taiko.nextSpawn) {
+        const pattern = ["don", "kat", "don", "don", "kat", "kat", "don", "kat"];
+        const type = pattern[Math.floor(t / 28) % pattern.length];
+        const big = Math.random() < 0.22;
+        taiko.notes.push({ x: w + 60, type, big, hit: false });
+        taiko.nextSpawn = t + 28 + Math.floor(Math.random() * 14);
+      }
+
+      for (const n of taiko.notes) {
+        n.x -= 6.5 * step;
+      }
+      taiko.notes = taiko.notes.filter((n) => n.x > -80 && !n.hit);
+
+      if (taiko.judgeTimer > 0) {
+        taiko.judgeTimer = Math.max(0, taiko.judgeTimer - step);
+      }
+      return;
+    }
+
+    if (mode === "catch") {
+      const railY = 580;
+      const speed = catchSt.shiftHeld ? 22 : 12;
+      if (catchSt.leftHeld) catchSt.targetX = Math.max(80, catchSt.targetX - speed * step);
+      if (catchSt.rightHeld) catchSt.targetX = Math.min(w - 80, catchSt.targetX + speed * step);
+      const lerp = catchSt.shiftHeld ? 0.36 : 0.18;
+      catchSt.catcherX += (catchSt.targetX - catchSt.catcherX) * (1 - Math.pow(1 - lerp, step));
+
+      if (catchSt.shiftHeld) {
+        catchSt.trail.push({ x: catchSt.catcherX, a: 0.7 });
+        if (catchSt.trail.length > 10) catchSt.trail.shift();
+      }
+      for (const tr of catchSt.trail) {
+        tr.a *= Math.pow(0.84, step);
+      }
+      catchSt.trail = catchSt.trail.filter((tr) => tr.a > 0.04);
+
+      if (t >= catchSt.nextSpawn) {
+        const kinds = ["fruit-apple", "fruit-pear", "fruit-grapes", "fruit-orange", "fruit-drop"];
+        const cols = [
+          state.colors.combos[1] || "#ff66aa",
+          state.colors.combos[2] || "#8ae9b4",
+          "#a78bfa",
+          state.colors.combos[3] || "#ffce6b",
+          state.colors.combos[0] || "#58c4ff",
+        ];
+        const idx = Math.floor(Math.random() * kinds.length);
+        catchSt.fruits.push({
+          x: 160 + Math.random() * (w - 320),
+          y: -40,
+          vy: 3.6 + Math.random() * 2.2,
+          kind: kinds[idx],
+          col: hexToRgbTuple(cols[idx], state.colors),
+          r: idx === 4 ? 14 : 28,
+          hyper: Math.random() < 0.16,
+        });
+        catchSt.nextSpawn = t + 26 + Math.floor(Math.random() * 18);
+      }
+
+      for (const f of catchSt.fruits) {
+        f.y += f.vy * step;
+        if (!f.caught && f.y >= railY - 20 && f.y <= railY + 26 && Math.abs(f.x - catchSt.catcherX) <= 68) {
+          f.caught = true;
+          catchSt.combo++;
+          catchSt.kiaiTimer = f.hyper ? 28 : 10;
+          playHitsound(f.hyper ? "drum-hitfinish.wav" : "normal-hitnormal.wav", state);
+        } else if (!f.caught && f.y > h + 40) {
+          f.caught = true;
+          catchSt.combo = 0;
+          catchSt.failTimer = 18;
+        }
+      }
+      catchSt.fruits = catchSt.fruits.filter((f) => !f.caught && f.y <= h + 50);
+
+      if (catchSt.failTimer > 0) catchSt.failTimer = Math.max(0, catchSt.failTimer - step);
+      if (catchSt.kiaiTimer > 0) catchSt.kiaiTimer = Math.max(0, catchSt.kiaiTimer - step);
+      return;
+    }
+
+    if (mode === "mania") {
+      const kCount = Number(state.modes?.maniaKeys) === 7 ? 7 : 4;
+      for (const [lane, fl] of mania.flash.entries()) {
+        if (fl > 0.02) mania.flash.set(lane, fl * Math.pow(0.84, step));
+        else if (fl > 0) mania.flash.set(lane, 0);
+      }
+
+      if (t >= mania.nextSpawn) {
+        const lane = Math.floor(Math.random() * kCount);
+        mania.notes.push({ lane, y: -40, hit: false });
+        mania.nextSpawn = t + (kCount === 7 ? 16 : 20);
+      }
+
+      for (const n of mania.notes) {
+        n.y += 7.2 * step;
+      }
+      mania.notes = mania.notes.filter((n) => !n.hit && n.y < h + 40);
+
+      if (mania.judgeTimer > 0) {
+        mania.judgeTimer = Math.max(0, mania.judgeTimer - step);
+      }
     }
   }
 
@@ -732,7 +780,8 @@ export function startPreview(canvas, getState, getCanvases) {
     if (destroyed || frozen) return;
     const dt = lastTime === 0 ? 0 : Math.min(Math.max((now - lastTime) / 1000, 0), 0.05);
     lastTime = now;
-    t += dt * 60;
+    frameStep = dt * 60;
+    stepSimulation(frameStep);
     renderFrame();
     rafId = requestAnimationFrame(tick);
   }

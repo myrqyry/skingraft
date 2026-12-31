@@ -6,7 +6,7 @@
     "showcase:capture": "node scripts/capture-showcase.mjs",
     "showcase:verify": "node scripts/verify-showcase.mjs",
     "mixer:verify": "node scripts/verify-mixer.mjs",
-    "showcase:build": "node --input-type=module -e \"import fs from 'node:fs'; fs.rmSync('dist',{recursive:true,force:true}); fs.cpSync('site','dist',{recursive:true}); fs.cpSync('site/public/screenshots','dist/screenshots',{recursive:true}); fs.rmSync('dist/public',{recursive:true,force:true}); fs.writeFileSync('dist/.nojekyll','');\"",
+    "showcase:build": "node scripts/build-site.mjs",
     "showcase:preview": "npx --yes serve dist -l 4173"
   },
   "devDependencies": {
