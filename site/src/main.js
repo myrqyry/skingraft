@@ -1,4 +1,4 @@
-import { DEFAULT_STATE, cloneState } from "./state.js";
+import { DEFAULT_STATE, cloneState, syncModeCompat } from "./state.js";
 import { buildZipCompressed, readZip } from "./zip.js";
 import { buildSkinIni, buildSkinInfoJson } from "./ini.js";
 import { generateHitsounds, hitsoundFileNames } from "./wav.js";
@@ -288,7 +288,8 @@ function renderTabControls() {
         rangeField("Audio Volume", state.audio.volume, 0.1, 1, 0.05, (v) => { state.audio.volume = v; }, []),
       ]),
     );
-  } else if (activeTab === "modes") {
+  } else if (activeTab === "taiko" || activeTab === "catch" || activeTab === "mania") {
+    syncModeCompat(state.modes);
     const checkRow = (label, checked, onChange, controlKey) => {
       const wrap = document.createElement("label");
       wrap.className = "mode-check-row";
@@ -298,7 +299,11 @@ function renderTabControls() {
       inp.type = "checkbox";
       inp.checked = checked;
       if (controlKey) inp.dataset.modeControl = controlKey;
-      inp.addEventListener("change", () => { onChange(inp.checked); rebuildAssets(["modes"]); });
+      inp.addEventListener("change", () => {
+        onChange(inp.checked);
+        syncModeCompat(state.modes);
+        rebuildAssets(["modes"]);
+      });
       wrap.append(txt, inp);
       return wrap;
     };
@@ -311,40 +316,118 @@ function renderTabControls() {
       inp.type = "color";
       inp.value = value;
       if (controlKey) inp.dataset.modeControl = controlKey;
-      inp.addEventListener("input", () => { onInput(inp.value); scheduleRebuild(100, ["modes"]); });
+      inp.addEventListener("input", () => {
+        onInput(inp.value);
+        syncModeCompat(state.modes);
+        scheduleRebuild(60, ["modes"]);
+      });
       wrap.append(txt, inp);
       return wrap;
     };
-    const maniaKeysField = selectField("Preview Keycount", String(state.modes.maniaKeys), [
-      ["4", "4K (D F J K)"],
-      ["7", "7K (S D F Space J K L)"],
-    ], (v) => { state.modes.maniaKeys = Number(v); }, ["modes"]);
-    maniaKeysField.querySelector("select").dataset.modeControl = "maniaKeys";
-    const maniaStyleField = selectField("Note Style", state.modes.maniaStyle, [
-      ["bars", "Bars"],
-      ["circles", "Circles"],
-      ["arrows", "Arrows"],
-    ], (v) => { state.modes.maniaStyle = v; }, ["modes"]);
-    maniaStyleField.querySelector("select").dataset.modeControl = "maniaStyle";
-    host.append(
-      group("Multi-Mode DNA Graft", [
-        checkRow("Include osu!taiko sprites", state.modes.includeTaiko, (v) => { state.modes.includeTaiko = v; }, "includeTaiko"),
-        colorRow("Taiko Don", state.modes.taikoDon, (v) => { state.modes.taikoDon = v; }, "taikoDon"),
-        colorRow("Taiko Kat", state.modes.taikoKat, (v) => { state.modes.taikoKat = v; }, "taikoKat"),
-      ]),
-      group("osu!catch", [
-        checkRow("Include osu!catch sprites + INI", state.modes.includeCatch, (v) => { state.modes.includeCatch = v; }, "includeCatch"),
-        colorRow("HyperDash Color", state.modes.catchHyperDash, (v) => { state.modes.catchHyperDash = v; }, "catchHyperDash"),
-      ]),
-      group("osu!mania", [
-        checkRow("Include osu!mania sprites + 4K/7K INI", state.modes.includeMania, (v) => { state.modes.includeMania = v; }, "includeMania"),
-        maniaKeysField,
-        maniaStyleField,
-      ]),
-    );
+    const modeRange = (label, value, min, max, step, onInput, controlKey) => {
+      const wrap = rangeField(label, value, min, max, step, (v) => {
+        onInput(v);
+        syncModeCompat(state.modes);
+      }, ["modes"]);
+      const inp = wrap.querySelector("input");
+      if (inp && controlKey) inp.dataset.modeControl = controlKey;
+      return wrap;
+    };
+    const modeSelect = (label, value, options, onChange, controlKey) => {
+      const wrap = selectField(label, value, options, (v) => {
+        onChange(v);
+        syncModeCompat(state.modes);
+      }, ["modes"]);
+      const sel = wrap.querySelector("select");
+      if (sel && controlKey) sel.dataset.modeControl = controlKey;
+      return wrap;
+    };
+
+    if (activeTab === "taiko") {
+      const t = state.modes.taiko;
+      host.append(
+        group("Taiko Export", [
+          checkRow("Include osu!taiko sprites", t.enabled, (v) => { t.enabled = v; }, "taiko.enabled"),
+        ]),
+        group("Note Colors & Rim", [
+          colorRow("Don Color", t.donColor, (v) => { t.donColor = v; }, "taiko.donColor"),
+          colorRow("Kat Color", t.katColor, (v) => { t.katColor = v; }, "taiko.katColor"),
+          colorRow("Rim Color", t.rimColor, (v) => { t.rimColor = v; }, "taiko.rimColor"),
+          modeRange("Rim Width (px)", t.rimWidth, 4, 34, 1, (v) => { t.rimWidth = v; }, "taiko.rimWidth"),
+          modeRange("Glow Strength", t.glowStrength, 0, 1, 0.05, (v) => { t.glowStrength = v; }, "taiko.glowStrength"),
+        ]),
+        group("Note Scale & Stage", [
+          modeRange("Note Scale", t.noteScale, 0.7, 1.3, 0.05, (v) => { t.noteScale = v; }, "taiko.noteScale"),
+          modeRange("Big Note Scale", t.bigNoteScale, 0.9, 1.5, 0.05, (v) => { t.bigNoteScale = v; }, "taiko.bigNoteScale"),
+          colorRow("Drum Inner Color", t.drumInnerColor, (v) => { t.drumInnerColor = v; }, "taiko.drumInnerColor"),
+          colorRow("Drum Outer Color", t.drumOuterColor, (v) => { t.drumOuterColor = v; }, "taiko.drumOuterColor"),
+          colorRow("Rail Color", t.railColor, (v) => { t.railColor = v; }, "taiko.railColor"),
+        ]),
+      );
+    } else if (activeTab === "catch") {
+      const c = state.modes.catch;
+      host.append(
+        group("Catch Export", [
+          checkRow("Include osu!catch sprites + INI", c.enabled, (v) => { c.enabled = v; }, "catch.enabled"),
+        ]),
+        group("Fruit Colors", [
+          colorRow("Apple Color", c.appleColor, (v) => { c.appleColor = v; }, "catch.appleColor"),
+          colorRow("Pear Color", c.pearColor, (v) => { c.pearColor = v; }, "catch.pearColor"),
+          colorRow("Grapes Color", c.grapesColor, (v) => { c.grapesColor = v; }, "catch.grapesColor"),
+          colorRow("Orange Color", c.orangeColor, (v) => { c.orangeColor = v; }, "catch.orangeColor"),
+          colorRow("Drop Color", c.dropColor, (v) => { c.dropColor = v; }, "catch.dropColor"),
+          modeRange("Rim Width (px)", c.rimWidth, 4, 34, 1, (v) => { c.rimWidth = v; }, "catch.rimWidth"),
+          modeRange("Glow Strength", c.glowStrength, 0, 1, 0.05, (v) => { c.glowStrength = v; }, "catch.glowStrength"),
+        ]),
+        group("HyperDash & Catcher", [
+          colorRow("HyperDash Color", c.hyperDashColor, (v) => { c.hyperDashColor = v; }, "catch.hyperDashColor"),
+          modeRange("HyperDash Glow", c.hyperDashGlow, 0, 1, 0.05, (v) => { c.hyperDashGlow = v; }, "catch.hyperDashGlow"),
+          colorRow("Catcher Color", c.catcherColor, (v) => { c.catcherColor = v; }, "catch.catcherColor"),
+          modeRange("Catcher Width (px)", c.catcherWidth, 140, 300, 4, (v) => { c.catcherWidth = v; }, "catch.catcherWidth"),
+          colorRow("Rail Color", c.railColor, (v) => { c.railColor = v; }, "catch.railColor"),
+        ]),
+      );
+    } else if (activeTab === "mania") {
+      const m = state.modes.mania;
+      host.append(
+        group("Mania Export & Layout", [
+          checkRow("Include osu!mania sprites + INI", m.enabled, (v) => { m.enabled = v; }, "mania.enabled"),
+          modeSelect("Keys", String(m.keys), [
+            ["4", "4K (D F J K)"],
+            ["7", "7K (S D F Space J K L)"],
+          ], (v) => { m.keys = Number(v); }, "mania.keys"),
+          modeSelect("Note Style", m.style, [
+            ["bars", "Bars"],
+            ["circles", "Circles"],
+            ["arrows", "Arrows"],
+          ], (v) => { m.style = v; }, "mania.style"),
+          modeRange("Column Width (px)", m.columnWidth, 36, 108, 2, (v) => { m.columnWidth = v; }, "mania.columnWidth"),
+          modeRange("Hit Position", m.hitPosition, 260, 460, 2, (v) => { m.hitPosition = v; }, "mania.hitPosition"),
+          modeRange("Note Height (px)", m.noteHeight, 24, 80, 2, (v) => { m.noteHeight = v; }, "mania.noteHeight"),
+        ]),
+        group("Note & Key Colors", [
+          colorRow("Note Color 1", m.noteColor1, (v) => { m.noteColor1 = v; }, "mania.noteColor1"),
+          colorRow("Note Color 2", m.noteColor2, (v) => { m.noteColor2 = v; }, "mania.noteColor2"),
+          colorRow("Special / Center Color", m.noteColorS, (v) => { m.noteColorS = v; }, "mania.noteColorS"),
+          colorRow("Key Press Color", m.keyPressColor, (v) => { m.keyPressColor = v; }, "mania.keyPressColor"),
+          modeRange("Border Width (px)", m.borderWidth, 1, 12, 1, (v) => { m.borderWidth = v; }, "mania.borderWidth"),
+          modeRange("Glow Strength", m.glowStrength, 0, 1, 0.05, (v) => { m.glowStrength = v; }, "mania.glowStrength"),
+        ]),
+        group("Stage", [
+          colorRow("Stage Border Color", m.stageBorderColor, (v) => { m.stageBorderColor = v; }, "mania.stageBorderColor"),
+          colorRow("Judgement Line Color", m.judgementLineColor, (v) => { m.judgementLineColor = v; }, "mania.judgementLineColor"),
+        ]),
+      );
+    }
   } else if (activeTab === "mixer") {
     host.append(...renderMixerControls());
   }
+}
+
+function setStageMode(next) {
+  state.modes.previewMode = next;
+  document.querySelectorAll(".mode-pill").forEach((b) => b.classList.toggle("active", b.dataset.stageMode === next));
+  previewController?.setMode(next);
 }
 
 function activateTab(tab) {
@@ -355,6 +438,9 @@ function activateTab(tab) {
     t.setAttribute("aria-selected", String(active));
   });
   renderTabControls();
+  if (tab === "taiko" || tab === "catch" || tab === "mania") {
+    setStageMode(tab);
+  }
 }
 
 function generatedSurfaceNames() {
@@ -668,6 +754,20 @@ function wireEvents() {
     const prevSources = state.sources;
     const prevIniOverrides = state.iniOverrides;
     const merged = deepMergeObject(DEFAULT_STATE, parsed);
+    if (parsed?.modes && !parsed.modes.taiko) {
+      merged.modes.taiko.enabled = Boolean(parsed.modes.includeTaiko);
+      if (parsed.modes.taikoDon) merged.modes.taiko.donColor = parsed.modes.taikoDon;
+      if (parsed.modes.taikoKat) merged.modes.taiko.katColor = parsed.modes.taikoKat;
+    }
+    if (parsed?.modes && !parsed.modes.catch) {
+      merged.modes.catch.enabled = Boolean(parsed.modes.includeCatch);
+      if (parsed.modes.catchHyperDash) merged.modes.catch.hyperDashColor = parsed.modes.catchHyperDash;
+    }
+    if (parsed?.modes && !parsed.modes.mania) {
+      merged.modes.mania.enabled = Boolean(parsed.modes.includeMania);
+      if (parsed.modes.maniaKeys) merged.modes.mania.keys = Number(parsed.modes.maniaKeys) === 7 ? 7 : 4;
+      if (parsed.modes.maniaStyle) merged.modes.mania.style = parsed.modes.maniaStyle;
+    }
     state = cloneState(merged);
     state.imports = prevImports;
     state.sources = prevSources;

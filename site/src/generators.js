@@ -155,15 +155,48 @@ function computeFontFamily(state) {
 
 function computeModesKey(state) {
   const m = state.modes || {};
+  const t = m.taiko || {};
+  const c = m.catch || {};
+  const mn = m.mania || {};
   return JSON.stringify([
-    Boolean(m.includeTaiko),
-    Boolean(m.includeCatch),
-    Boolean(m.includeMania),
-    m.taikoDon || "",
-    m.taikoKat || "",
-    m.catchHyperDash || "",
-    Number(m.maniaKeys) === 7 ? 7 : 4,
-    m.maniaStyle || "bars",
+    Boolean(t.enabled ?? m.includeTaiko),
+    t.donColor || "",
+    t.katColor || "",
+    t.rimColor || "",
+    Number(t.rimWidth ?? 16),
+    Number(t.glowStrength ?? 0.45),
+    Number(t.noteScale ?? 1.0),
+    Number(t.bigNoteScale ?? 1.25),
+    t.drumInnerColor || "",
+    t.drumOuterColor || "",
+    t.railColor || "",
+    Boolean(c.enabled ?? m.includeCatch),
+    c.appleColor || "",
+    c.pearColor || "",
+    c.grapesColor || "",
+    c.orangeColor || "",
+    c.dropColor || "",
+    Number(c.rimWidth ?? 16),
+    Number(c.glowStrength ?? 0.35),
+    c.hyperDashColor || "",
+    Number(c.hyperDashGlow ?? 0.6),
+    c.catcherColor || "",
+    Number(c.catcherWidth ?? 248),
+    c.railColor || "",
+    Boolean(mn.enabled ?? m.includeMania),
+    Number(mn.keys ?? m.maniaKeys) === 7 ? 7 : 4,
+    mn.style || m.maniaStyle || "bars",
+    Number(mn.columnWidth ?? 68),
+    Number(mn.hitPosition ?? 402),
+    Number(mn.noteHeight ?? 44),
+    mn.noteColor1 || "",
+    mn.noteColor2 || "",
+    mn.noteColorS || "",
+    mn.keyPressColor || "",
+    Number(mn.borderWidth ?? 4),
+    Number(mn.glowStrength ?? 0.55),
+    mn.stageBorderColor || "",
+    mn.judgementLineColor || "",
   ]);
 }
 
@@ -470,269 +503,371 @@ export async function generateSpriteCanvases(state, { dirtyGroups = "all", cache
     groups.set("judgements", g);
   }
 
-  // 6. modes: Gated multi-mode procedural generators (DNA graft from Standard)
+  // 6. modes: Per-mode procedural generators using dedicated settings
   if (dirty.has("modes") || !groups.has("modes")) {
     const g = new Map();
-    const canvases = g; // reuse exact generation body below
-  const modes = state.modes || {};
-  const isSnapContrast = state.circle.fadeMode !== "standard";
-  const applySnapRimCircle = (ctx, size) => {
-    if (!isSnapContrast) return;
-    const cx = size / 2;
-    const bw = Math.max(4, Math.round(state.circle.borderWidth * (size / 256) * 0.45));
-    const r = (state.circle.diameter2x / 2) * (size / 256) - 2;
-    ctx.strokeStyle = "rgba(255,255,255,0.95)";
-    ctx.lineWidth = bw;
-    ctx.beginPath();
-    ctx.arc(cx, cx, Math.max(4, r), 0, Math.PI * 2);
-    ctx.stroke();
-  };
+    const canvases = g;
+    const modes = state.modes || {};
+    const taikoCfg = modes.taiko || {};
+    const catchCfg = modes.catch || {};
+    const maniaCfg = modes.mania || {};
+    const isSnapContrast = state.circle.fadeMode !== "standard";
 
-  // 8a. osu!taiko
-  if (modes.includeTaiko) {
-    const donRgb = hexToRgbTuple(modes.taikoDon || state.colors.combos[1] || "#ff66aa", state.colors);
-    const katRgb = hexToRgbTuple(modes.taikoKat || state.colors.combos[0] || "#58c4ff", state.colors);
+    const drawModeCircleBase = (ctx, size, tintRgb, { scale = 1.0, borderWidth = 16, glowOpacity = 0.35, fillOpacity = state.circle.fillOpacity } = {}) => {
+      const cx = size / 2;
+      const effDiam = Math.min(254, Math.max(80, state.circle.diameter2x * scale));
+      const bw = borderWidth * (size / 256);
+      const r = Math.max(4, (effDiam / 2) * (size / 256) - bw);
+      const [tr, tg, tb] = tintRgb;
 
-    const [thc, thcCtx] = makeCanvas(256, 256);
-    drawCircleBase(thcCtx, 256, state, [255, 255, 255]);
-    canvases.set("taikohitcircle", thc);
-
-    const [thco, thcoCtx] = makeCanvas(256, 256);
-    drawCircleOverlay(thcoCtx, 256, state);
-    applySnapRimCircle(thcoCtx, 256);
-    canvases.set("taikohitcircleoverlay", thco);
-
-    const [tbc, tbcCtx] = makeCanvas(320, 320);
-    drawCircleBase(tbcCtx, 320, state, [255, 255, 255]);
-    canvases.set("taikobigcircle", tbc);
-
-    const [tbco, tbcoCtx] = makeCanvas(320, 320);
-    drawCircleOverlay(tbcoCtx, 320, state);
-    applySnapRimCircle(tbcoCtx, 320);
-    canvases.set("taikobigcircleoverlay", tbco);
-
-    const [tdi, tdiCtx] = makeCanvas(220, 220);
-    drawCircleBase(tdiCtx, 220, state, donRgb);
-    tdiCtx.strokeStyle = "rgba(255,255,255,0.6)";
-    tdiCtx.lineWidth = 6;
-    tdiCtx.beginPath();
-    tdiCtx.arc(110, 110, 62, 0, Math.PI * 2);
-    tdiCtx.stroke();
-    canvases.set("taiko-drum-inner", tdi);
-
-    const [tdo, tdoCtx] = makeCanvas(220, 220);
-    drawCircleBase(tdoCtx, 220, state, katRgb);
-    drawCircleOverlay(tdoCtx, 220, state);
-    canvases.set("taiko-drum-outer", tdo);
-
-    const [tbl, tblCtx] = makeCanvas(240, 240);
-    tblCtx.fillStyle = state.hud.bgColor || "#141824";
-    tblCtx.fillRect(0, 0, 240, 240);
-    tblCtx.fillStyle = state.hud.accent || "#ff66aa";
-    tblCtx.fillRect(0, 0, 240, 6);
-    tblCtx.fillRect(0, 234, 240, 6);
-    tblCtx.strokeStyle = "rgba(255,255,255,0.18)";
-    tblCtx.lineWidth = 4;
-    tblCtx.beginPath();
-    tblCtx.arc(160, 120, 72, 0, Math.PI * 2);
-    tblCtx.stroke();
-    canvases.set("taiko-bar-left", tbl);
-
-    const [tbr, tbrCtx] = makeCanvas(128, 240);
-    tbrCtx.fillStyle = "rgba(10,13,22,0.88)";
-    tbrCtx.fillRect(0, 0, 128, 240);
-    tbrCtx.fillStyle = "rgba(255,255,255,0.14)";
-    tbrCtx.fillRect(0, 0, 128, 4);
-    tbrCtx.fillRect(0, 236, 128, 4);
-    canvases.set("taiko-bar-right", tbr);
-
-    const [tgw, tgwCtx] = makeCanvas(256, 256);
-    const tgg = tgwCtx.createRadialGradient(128, 128, 20, 128, 128, 124);
-    tgg.addColorStop(0, `rgba(${donRgb[0]},${donRgb[1]},${donRgb[2]},${Math.max(0.45, state.circle.glowOpacity)})`);
-    tgg.addColorStop(1, "rgba(0,0,0,0)");
-    tgwCtx.fillStyle = tgg;
-    tgwCtx.fillRect(0, 0, 256, 256);
-    canvases.set("taiko-glow", tgw);
-  }
-
-  // 8b. osu!catch
-  if (modes.includeCatch) {
-    const drawFruit = (name, hex, stemHex) => {
-      const rgb = hexToRgbTuple(hex, state.colors);
-      const [fc, fCtx] = makeCanvas(256, 256);
-      drawCircleBase(fCtx, 256, state, rgb);
-      drawCircleOverlay(fCtx, 256, state);
-      applySnapRimCircle(fCtx, 256);
-      // Small stylized leaf/stem accent on top
-      fCtx.save();
-      fCtx.fillStyle = stemHex;
-      fCtx.beginPath();
-      fCtx.ellipse(144, 40, 22, 10, -0.45, 0, Math.PI * 2);
-      fCtx.fill();
-      fCtx.restore();
-      canvases.set(name, fc);
-    };
-    drawFruit("fruit-apple", state.colors.combos[1] || "#ff66aa", "#8ae9b4");
-    drawFruit("fruit-pear", state.colors.combos[2] || "#8ae9b4", "#56e39f");
-    drawFruit("fruit-grapes", "#a78bfa", "#c4b5fd");
-    drawFruit("fruit-orange", state.colors.combos[3] || "#ffce6b", "#8ae9b4");
-
-    const dropRgb = hexToRgbTuple(state.colors.combos[0] || "#58c4ff", state.colors);
-    const [dr, drCtx] = makeCanvas(128, 128);
-    drawCircleBase(drCtx, 128, state, dropRgb);
-    drawCircleOverlay(drCtx, 128, state);
-    applySnapRimCircle(drCtx, 128);
-    canvases.set("fruit-drop", dr);
-
-    const drawCatcher = (name, accentHex, glowAlpha) => {
-      const [cc, cCtx] = makeCanvas(320, 320);
-      const rgb = hexToRgbTuple(accentHex, state.colors);
-      const g = cCtx.createRadialGradient(160, 120, 24, 160, 120, 140);
-      g.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${glowAlpha})`);
-      g.addColorStop(1, "rgba(0,0,0,0)");
-      cCtx.fillStyle = g;
-      cCtx.fillRect(0, 0, 320, 320);
-
-      // Catcher plate bar
-      cCtx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
-      cCtx.beginPath();
-      cCtx.roundRect(36, 92, 248, 28, 14);
-      cCtx.fill();
-      cCtx.strokeStyle = "#ffffff";
-      cCtx.lineWidth = isSnapContrast ? 7 : 5;
-      cCtx.stroke();
-
-      // Minimal silhouette handle
-      cCtx.fillStyle = "rgba(255,255,255,0.88)";
-      cCtx.beginPath();
-      cCtx.arc(160, 166, 34, 0, Math.PI * 2);
-      cCtx.fill();
-      cCtx.beginPath();
-      cCtx.roundRect(120, 206, 80, 92, 26);
-      cCtx.fill();
-      canvases.set(name, cc);
-    };
-    drawCatcher("fruit-catcher-idle", state.colors.combos[0] || "#58c4ff", 0.35);
-    drawCatcher("fruit-catcher-kiai", modes.catchHyperDash || state.hud.accent || "#ff4466", 0.6);
-    drawCatcher("fruit-catcher-fail", "#ff5268", 0.4);
-  }
-
-  // 8c. osu!mania
-  if (modes.includeMania) {
-    const mStyle = modes.maniaStyle || "bars";
-    const is7K = Number(modes.maniaKeys) === 7;
-    const c1 = hexToRgbTuple(state.colors.combos[0] || "#58c4ff", state.colors);
-    const c2 = hexToRgbTuple(state.colors.combos[1] || "#ff66aa", state.colors);
-    const cS = hexToRgbTuple(state.colors.combos[3] || "#ffce6b", state.colors);
-
-    const drawManiaNote = (name, rgb) => {
-      if (mStyle === "circles") {
-        const [mc, mCtx] = makeCanvas(128, 128);
-        drawCircleBase(mCtx, 128, state, rgb);
-        drawCircleOverlay(mCtx, 128, state);
-        applySnapRimCircle(mCtx, 128);
-        canvases.set(name, mc);
-        return;
+      if (glowOpacity > 0) {
+        const glowR = r + 24 * (size / 256);
+        const grad = ctx.createRadialGradient(cx, cx, r * 0.65, cx, cx, glowR);
+        grad.addColorStop(0, `rgba(${tr},${tg},${tb},${Math.min(1, glowOpacity)})`);
+        grad.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(cx, cx, glowR, 0, Math.PI * 2);
+        ctx.fill();
       }
-      if (mStyle === "arrows") {
-        const [mc, mCtx] = makeCanvas(128, 128);
-        const grad = mCtx.createLinearGradient(0, 16, 0, 112);
-        grad.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${Math.max(0.75, state.circle.fillOpacity)})`);
-        grad.addColorStop(1, `rgba(${Math.round(rgb[0] * 0.65)},${Math.round(rgb[1] * 0.65)},${Math.round(rgb[2] * 0.65)},1)`);
-        mCtx.fillStyle = grad;
-        mCtx.beginPath();
-        mCtx.moveTo(64, 18);
-        mCtx.lineTo(112, 66);
-        mCtx.lineTo(86, 66);
-        mCtx.lineTo(86, 110);
-        mCtx.lineTo(42, 110);
-        mCtx.lineTo(42, 66);
-        mCtx.lineTo(16, 66);
-        mCtx.closePath();
-        mCtx.fill();
-        mCtx.strokeStyle = isSnapContrast ? "rgba(255,255,255,0.98)" : "#ffffff";
-        mCtx.lineWidth = isSnapContrast ? 7 : 5;
-        mCtx.lineJoin = "round";
-        mCtx.stroke();
-        canvases.set(name, mc);
-        return;
+
+      ctx.beginPath();
+      ctx.arc(cx, cx, r, 0, Math.PI * 2);
+      if (state.circle.fillGradient === "radial") {
+        const grad = ctx.createRadialGradient(cx, cx, r * 0.1, cx, cx, r);
+        grad.addColorStop(0, `rgba(${tr},${tg},${tb},${fillOpacity * 0.72})`);
+        grad.addColorStop(1, `rgba(${tr},${tg},${tb},${fillOpacity})`);
+        ctx.fillStyle = grad;
+      } else if (state.circle.fillGradient === "linear") {
+        const grad = ctx.createLinearGradient(cx, cx - r, cx, cx + r);
+        grad.addColorStop(0, `rgba(${tr},${tg},${tb},${fillOpacity})`);
+        grad.addColorStop(1, `rgba(${Math.round(tr * 0.65)},${Math.round(tg * 0.65)},${Math.round(tb * 0.65)},${fillOpacity})`);
+        ctx.fillStyle = grad;
+      } else {
+        ctx.fillStyle = `rgba(${tr},${tg},${tb},${fillOpacity})`;
       }
-      // default: bars
-      const [mc, mCtx] = makeCanvas(128, 52);
-      const grad = mCtx.createLinearGradient(0, 4, 0, 48);
-      grad.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},1)`);
-      grad.addColorStop(1, `rgba(${Math.round(rgb[0] * 0.62)},${Math.round(rgb[1] * 0.62)},${Math.round(rgb[2] * 0.62)},1)`);
-      mCtx.fillStyle = grad;
-      mCtx.beginPath();
-      mCtx.roundRect(4, 4, 120, 44, 10);
-      mCtx.fill();
-      mCtx.strokeStyle = isSnapContrast ? "rgba(255,255,255,0.98)" : "rgba(255,255,255,0.85)";
-      mCtx.lineWidth = isSnapContrast ? 6 : 4;
-      mCtx.stroke();
-      canvases.set(name, mc);
-    };
+      ctx.fill();
 
-    drawManiaNote("mania-note1", c1);
-    drawManiaNote("mania-note2", c2);
-    if (is7K) drawManiaNote("mania-noteS", cS);
-
-    const drawHoldBody = (name, rgb) => {
-      const [hc, hCtx] = makeCanvas(128, 64);
-      const grad = hCtx.createLinearGradient(0, 0, 128, 0);
-      grad.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.2)`);
-      grad.addColorStop(0.5, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.7)`);
-      grad.addColorStop(1, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.2)`);
-      hCtx.fillStyle = grad;
-      hCtx.fillRect(14, 0, 100, 64);
-      canvases.set(name, hc);
-    };
-    drawHoldBody("mania-note1L", c1);
-    drawHoldBody("mania-note2L", c2);
-    if (is7K) drawHoldBody("mania-noteSL", cS);
-
-    const drawManiaKey = (name, rgb, pressed) => {
-      const [kc, kCtx] = makeCanvas(128, 200);
-      kCtx.fillStyle = pressed
-        ? `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.55)`
-        : "rgba(18,22,36,0.9)";
-      kCtx.beginPath();
-      kCtx.roundRect(6, 12, 116, 180, 12);
-      kCtx.fill();
-      kCtx.strokeStyle = pressed ? "#ffffff" : `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.65)`;
-      kCtx.lineWidth = pressed ? 6 : 3;
-      kCtx.stroke();
-      if (pressed) {
-        const g = kCtx.createLinearGradient(0, 20, 0, 190);
-        g.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.75)`);
-        g.addColorStop(1, "rgba(0,0,0,0)");
-        kCtx.fillStyle = g;
-        kCtx.fillRect(10, 16, 108, 172);
+      if (state.circle.innerRing) {
+        ctx.strokeStyle = "rgba(255,255,255,0.28)";
+        ctx.lineWidth = 3 * (size / 256);
+        ctx.beginPath();
+        ctx.arc(cx, cx, Math.max(2, r * (state.circle.innerRingSize / 100)), 0, Math.PI * 2);
+        ctx.stroke();
       }
-      canvases.set(name, kc);
     };
-    drawManiaKey("mania-key1", c1, false);
-    drawManiaKey("mania-key1D", c1, true);
-    drawManiaKey("mania-key2", c2, false);
-    drawManiaKey("mania-key2D", c2, true);
-    if (is7K) {
-      drawManiaKey("mania-keyS", cS, false);
-      drawManiaKey("mania-keySD", cS, true);
+
+    const drawModeCircleOverlay = (ctx, size, { scale = 1.0, borderWidth = 16, rimColor = "#ffffff" } = {}) => {
+      const cx = size / 2;
+      const effDiam = Math.min(254, Math.max(80, state.circle.diameter2x * scale));
+      const bw = Math.max(1, borderWidth * (size / 256));
+      const r = Math.max(4, (effDiam / 2) * (size / 256) - bw / 2);
+
+      ctx.strokeStyle = rimColor;
+      ctx.lineWidth = bw;
+      ctx.beginPath();
+      ctx.arc(cx, cx, r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      if (state.circle.bevelStyle !== "none") {
+        ctx.strokeStyle = state.circle.bevelStyle === "crisp" ? "rgba(0,0,0,0.45)" : "rgba(0,0,0,0.25)";
+        ctx.lineWidth = Math.max(2, bw * 0.25);
+        ctx.beginPath();
+        ctx.arc(cx, cx, Math.max(4, r - bw * 0.4), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      if (isSnapContrast) {
+        const snapBw = Math.max(4, Math.round(bw * 0.45));
+        ctx.strokeStyle = "rgba(255,255,255,0.95)";
+        ctx.lineWidth = snapBw;
+        ctx.beginPath();
+        ctx.arc(cx, cx, Math.max(4, r + bw * 0.35), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    };
+
+    // 8a. osu!taiko
+    const taikoEnabled = taikoCfg.enabled !== undefined ? Boolean(taikoCfg.enabled) : Boolean(modes.includeTaiko);
+    if (taikoEnabled) {
+      const donRgb = hexToRgbTuple(taikoCfg.donColor || modes.taikoDon || "#ff66aa", state.colors);
+      const drumInnerRgb = hexToRgbTuple(taikoCfg.drumInnerColor || taikoCfg.donColor || "#ff66aa", state.colors);
+      const drumOuterRgb = hexToRgbTuple(taikoCfg.drumOuterColor || taikoCfg.katColor || "#58c4ff", state.colors);
+      const rimColor = taikoCfg.rimColor || "#ffffff";
+      const rimWidth = Number(taikoCfg.rimWidth ?? 16);
+      const glowStrength = Number(taikoCfg.glowStrength ?? 0.45);
+      const noteScale = Number(taikoCfg.noteScale ?? 1.0);
+      const bigNoteScale = Number(taikoCfg.bigNoteScale ?? 1.25);
+      const railColor = taikoCfg.railColor || "#ff66aa";
+
+      const [thc, thcCtx] = makeCanvas(256, 256);
+      drawModeCircleBase(thcCtx, 256, [255, 255, 255], { scale: noteScale, borderWidth: rimWidth, glowOpacity: glowStrength });
+      canvases.set("taikohitcircle", thc);
+
+      const [thco, thcoCtx] = makeCanvas(256, 256);
+      drawModeCircleOverlay(thcoCtx, 256, { scale: noteScale, borderWidth: rimWidth, rimColor });
+      canvases.set("taikohitcircleoverlay", thco);
+
+      const [tbc, tbcCtx] = makeCanvas(320, 320);
+      drawModeCircleBase(tbcCtx, 320, [255, 255, 255], { scale: bigNoteScale * 0.85, borderWidth: rimWidth, glowOpacity: glowStrength });
+      canvases.set("taikobigcircle", tbc);
+
+      const [tbco, tbcoCtx] = makeCanvas(320, 320);
+      drawModeCircleOverlay(tbcoCtx, 320, { scale: bigNoteScale * 0.85, borderWidth: rimWidth, rimColor });
+      canvases.set("taikobigcircleoverlay", tbco);
+
+      const [tdi, tdiCtx] = makeCanvas(220, 220);
+      drawModeCircleBase(tdiCtx, 220, drumInnerRgb, { scale: 1.0, borderWidth: Math.max(4, rimWidth * 0.7), glowOpacity: glowStrength });
+      tdiCtx.strokeStyle = rimColor;
+      tdiCtx.globalAlpha = 0.65;
+      tdiCtx.lineWidth = Math.max(2, rimWidth * 0.3);
+      tdiCtx.beginPath();
+      tdiCtx.arc(110, 110, 62, 0, Math.PI * 2);
+      tdiCtx.stroke();
+      tdiCtx.globalAlpha = 1;
+      canvases.set("taiko-drum-inner", tdi);
+
+      const [tdo, tdoCtx] = makeCanvas(220, 220);
+      drawModeCircleBase(tdoCtx, 220, drumOuterRgb, { scale: 1.0, borderWidth: rimWidth, glowOpacity: glowStrength });
+      drawModeCircleOverlay(tdoCtx, 220, { scale: 1.0, borderWidth: rimWidth, rimColor });
+      canvases.set("taiko-drum-outer", tdo);
+
+      const [tbl, tblCtx] = makeCanvas(240, 240);
+      tblCtx.fillStyle = state.hud.bgColor || "#141824";
+      tblCtx.fillRect(0, 0, 240, 240);
+      tblCtx.fillStyle = railColor;
+      tblCtx.fillRect(0, 0, 240, 8);
+      tblCtx.fillRect(0, 232, 240, 8);
+      tblCtx.strokeStyle = "rgba(255,255,255,0.18)";
+      tblCtx.lineWidth = 4;
+      tblCtx.beginPath();
+      tblCtx.arc(160, 120, 72, 0, Math.PI * 2);
+      tblCtx.stroke();
+      canvases.set("taiko-bar-left", tbl);
+
+      const [tbr, tbrCtx] = makeCanvas(128, 240);
+      tbrCtx.fillStyle = "rgba(10,13,22,0.88)";
+      tbrCtx.fillRect(0, 0, 128, 240);
+      tbrCtx.fillStyle = railColor;
+      tbrCtx.globalAlpha = 0.65;
+      tbrCtx.fillRect(0, 0, 128, 5);
+      tbrCtx.fillRect(0, 235, 128, 5);
+      tbrCtx.globalAlpha = 1;
+      canvases.set("taiko-bar-right", tbr);
+
+      const [tgw, tgwCtx] = makeCanvas(256, 256);
+      const tgg = tgwCtx.createRadialGradient(128, 128, 20, 128, 128, 124);
+      tgg.addColorStop(0, `rgba(${donRgb[0]},${donRgb[1]},${donRgb[2]},${Math.min(1, glowStrength)})`);
+      tgg.addColorStop(1, "rgba(0,0,0,0)");
+      tgwCtx.fillStyle = tgg;
+      tgwCtx.fillRect(0, 0, 256, 256);
+      canvases.set("taiko-glow", tgw);
     }
 
-    const [msl, mslCtx] = makeCanvas(40, 128);
-    mslCtx.fillStyle = state.hud.bgColor || "#141824";
-    mslCtx.fillRect(0, 0, 40, 128);
-    mslCtx.fillStyle = state.hud.accent || "#ff66aa";
-    mslCtx.fillRect(34, 0, 6, 128);
-    canvases.set("mania-stage-left", msl);
+    // 8b. osu!catch
+    const catchEnabled = catchCfg.enabled !== undefined ? Boolean(catchCfg.enabled) : Boolean(modes.includeCatch);
+    if (catchEnabled) {
+      const cRimWidth = Number(catchCfg.rimWidth ?? 16);
+      const cGlow = Number(catchCfg.glowStrength ?? 0.35);
+      const cHyperColor = catchCfg.hyperDashColor || modes.catchHyperDash || "#ff4466";
+      const cHyperGlow = Number(catchCfg.hyperDashGlow ?? 0.6);
+      const cCatcherColor = catchCfg.catcherColor || "#58c4ff";
+      const cCatcherWidth = Math.max(140, Math.min(300, Number(catchCfg.catcherWidth ?? 248)));
 
-    const [msr, msrCtx] = makeCanvas(40, 128);
-    msrCtx.fillStyle = state.hud.bgColor || "#141824";
-    msrCtx.fillRect(0, 0, 40, 128);
-    msrCtx.fillStyle = state.hud.accent || "#ff66aa";
-    msrCtx.fillRect(0, 0, 6, 128);
-    canvases.set("mania-stage-right", msr);
-  }
+      const drawFruit = (name, hex, stemHex) => {
+        const rgb = hexToRgbTuple(hex, state.colors);
+        const [fc, fCtx] = makeCanvas(256, 256);
+        drawModeCircleBase(fCtx, 256, rgb, { scale: 1.0, borderWidth: cRimWidth, glowOpacity: cGlow });
+        drawModeCircleOverlay(fCtx, 256, { scale: 1.0, borderWidth: cRimWidth, rimColor: "#ffffff" });
+        fCtx.save();
+        fCtx.fillStyle = stemHex;
+        fCtx.beginPath();
+        fCtx.ellipse(144, 40, 22, 10, -0.45, 0, Math.PI * 2);
+        fCtx.fill();
+        fCtx.restore();
+        canvases.set(name, fc);
+      };
+      drawFruit("fruit-apple", catchCfg.appleColor || "#ff66aa", "#8ae9b4");
+      drawFruit("fruit-pear", catchCfg.pearColor || "#8ae9b4", "#56e39f");
+      drawFruit("fruit-grapes", catchCfg.grapesColor || "#a78bfa", "#c4b5fd");
+      drawFruit("fruit-orange", catchCfg.orangeColor || "#ffce6b", "#8ae9b4");
+
+      const dropRgb = hexToRgbTuple(catchCfg.dropColor || "#58c4ff", state.colors);
+      const [dr, drCtx] = makeCanvas(128, 128);
+      drawModeCircleBase(drCtx, 128, dropRgb, { scale: 1.0, borderWidth: cRimWidth, glowOpacity: cGlow });
+      drawModeCircleOverlay(drCtx, 128, { scale: 1.0, borderWidth: cRimWidth, rimColor: "#ffffff" });
+      canvases.set("fruit-drop", dr);
+
+      const drawCatcher = (name, accentHex, glowAlpha) => {
+        const [cc, cCtx] = makeCanvas(320, 320);
+        const rgb = hexToRgbTuple(accentHex, state.colors);
+        if (glowAlpha > 0) {
+          const g = cCtx.createRadialGradient(160, 120, 24, 160, 120, 140);
+          g.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${Math.min(1, glowAlpha)})`);
+          g.addColorStop(1, "rgba(0,0,0,0)");
+          cCtx.fillStyle = g;
+          cCtx.fillRect(0, 0, 320, 320);
+        }
+
+        const plateX = Math.round((320 - cCatcherWidth) / 2);
+        cCtx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+        cCtx.beginPath();
+        cCtx.roundRect(plateX, 92, cCatcherWidth, 28, 14);
+        cCtx.fill();
+        cCtx.strokeStyle = "#ffffff";
+        cCtx.lineWidth = Math.max(2, Math.min(12, Math.round(cRimWidth * 0.35)));
+        cCtx.stroke();
+
+        cCtx.fillStyle = "rgba(255,255,255,0.88)";
+        cCtx.beginPath();
+        cCtx.arc(160, 166, 34, 0, Math.PI * 2);
+        cCtx.fill();
+        cCtx.beginPath();
+        cCtx.roundRect(120, 206, 80, 92, 26);
+        cCtx.fill();
+        canvases.set(name, cc);
+      };
+      drawCatcher("fruit-catcher-idle", cCatcherColor, cGlow);
+      drawCatcher("fruit-catcher-kiai", cHyperColor, cHyperGlow);
+      drawCatcher("fruit-catcher-fail", "#ff5268", Math.max(0.25, cGlow));
+    }
+
+    // 8c. osu!mania
+    const maniaEnabled = maniaCfg.enabled !== undefined ? Boolean(maniaCfg.enabled) : Boolean(modes.includeMania);
+    if (maniaEnabled) {
+      const mStyle = maniaCfg.style || modes.maniaStyle || "bars";
+      const is7K = Number(maniaCfg.keys ?? modes.maniaKeys) === 7;
+      const noteH = Math.max(24, Math.min(84, Math.round(Number(maniaCfg.noteHeight ?? 44))));
+      const mBorder = Math.max(1, Math.min(14, Number(maniaCfg.borderWidth ?? 4)));
+      const mGlow = Math.max(0, Math.min(1, Number(maniaCfg.glowStrength ?? 0.55)));
+      const c1 = hexToRgbTuple(maniaCfg.noteColor1 || "#58c4ff", state.colors);
+      const c2 = hexToRgbTuple(maniaCfg.noteColor2 || "#ff66aa", state.colors);
+      const cS = hexToRgbTuple(maniaCfg.noteColorS || "#ffce6b", state.colors);
+      const pressRgb = hexToRgbTuple(maniaCfg.keyPressColor || "#ffffff", state.colors);
+      const stageBorderColor = maniaCfg.stageBorderColor || "#ff66aa";
+
+      const drawManiaNote = (name, rgb) => {
+        if (mStyle === "circles") {
+          const [mc, mCtx] = makeCanvas(128, 128);
+          const scale = Math.max(0.7, Math.min(1.15, noteH / 44));
+          drawModeCircleBase(mCtx, 128, rgb, { scale, borderWidth: mBorder * 3, glowOpacity: mGlow });
+          drawModeCircleOverlay(mCtx, 128, { scale, borderWidth: mBorder * 3, rimColor: "#ffffff" });
+          canvases.set(name, mc);
+          return;
+        }
+        if (mStyle === "arrows") {
+          const [mc, mCtx] = makeCanvas(128, 128);
+          const scaleY = Math.max(0.7, Math.min(1.2, noteH / 44));
+          const topY = Math.max(8, 64 - 46 * scaleY);
+          const midY = 64;
+          const botY = Math.min(120, 64 + 46 * scaleY);
+          if (mGlow > 0) {
+            const g = mCtx.createRadialGradient(64, 64, 8, 64, 64, 60);
+            g.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${mGlow * 0.7})`);
+            g.addColorStop(1, "rgba(0,0,0,0)");
+            mCtx.fillStyle = g;
+            mCtx.fillRect(0, 0, 128, 128);
+          }
+          const grad = mCtx.createLinearGradient(0, topY, 0, botY);
+          grad.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${Math.max(0.75, state.circle.fillOpacity)})`);
+          grad.addColorStop(1, `rgba(${Math.round(rgb[0] * 0.65)},${Math.round(rgb[1] * 0.65)},${Math.round(rgb[2] * 0.65)},1)`);
+          mCtx.fillStyle = grad;
+          mCtx.beginPath();
+          mCtx.moveTo(64, topY);
+          mCtx.lineTo(112, midY);
+          mCtx.lineTo(86, midY);
+          mCtx.lineTo(86, botY);
+          mCtx.lineTo(42, botY);
+          mCtx.lineTo(42, midY);
+          mCtx.lineTo(16, midY);
+          mCtx.closePath();
+          mCtx.fill();
+          mCtx.strokeStyle = isSnapContrast ? "rgba(255,255,255,0.98)" : "#ffffff";
+          mCtx.lineWidth = mBorder;
+          mCtx.lineJoin = "round";
+          mCtx.stroke();
+          canvases.set(name, mc);
+          return;
+        }
+        // bars
+        const canvasH = noteH + 8;
+        const [mc, mCtx] = makeCanvas(128, canvasH);
+        const grad = mCtx.createLinearGradient(0, 4, 0, canvasH - 4);
+        grad.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},1)`);
+        grad.addColorStop(1, `rgba(${Math.round(rgb[0] * 0.62)},${Math.round(rgb[1] * 0.62)},${Math.round(rgb[2] * 0.62)},1)`);
+        mCtx.fillStyle = grad;
+        mCtx.beginPath();
+        mCtx.roundRect(4, 4, 120, noteH, 10);
+        mCtx.fill();
+        mCtx.strokeStyle = isSnapContrast ? "rgba(255,255,255,0.98)" : "rgba(255,255,255,0.88)";
+        mCtx.lineWidth = mBorder;
+        mCtx.stroke();
+        canvases.set(name, mc);
+      };
+
+      drawManiaNote("mania-note1", c1);
+      drawManiaNote("mania-note2", c2);
+      if (is7K) drawManiaNote("mania-noteS", cS);
+
+      const drawHoldBody = (name, rgb) => {
+        const [hc, hCtx] = makeCanvas(128, 64);
+        const grad = hCtx.createLinearGradient(0, 0, 128, 0);
+        grad.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${0.15 + mGlow * 0.2})`);
+        grad.addColorStop(0.5, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${Math.min(1, 0.5 + mGlow * 0.4)})`);
+        grad.addColorStop(1, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${0.15 + mGlow * 0.2})`);
+        hCtx.fillStyle = grad;
+        hCtx.fillRect(14, 0, 100, 64);
+        canvases.set(name, hc);
+      };
+      drawHoldBody("mania-note1L", c1);
+      drawHoldBody("mania-note2L", c2);
+      if (is7K) drawHoldBody("mania-noteSL", cS);
+
+      const drawManiaKey = (name, rgb, pressed) => {
+        const [kc, kCtx] = makeCanvas(128, 200);
+        kCtx.fillStyle = pressed
+          ? `rgba(${pressRgb[0]},${pressRgb[1]},${pressRgb[2]},${0.35 + mGlow * 0.45})`
+          : "rgba(18,22,36,0.9)";
+        kCtx.beginPath();
+        kCtx.roundRect(6, 12, 116, 180, 12);
+        kCtx.fill();
+        kCtx.strokeStyle = pressed
+          ? `rgb(${pressRgb[0]},${pressRgb[1]},${pressRgb[2]})`
+          : `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.75)`;
+        kCtx.lineWidth = pressed ? Math.max(3, mBorder + 2) : Math.max(2, mBorder * 0.75);
+        kCtx.stroke();
+        if (pressed) {
+          const g = kCtx.createLinearGradient(0, 20, 0, 190);
+          g.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${Math.min(1, 0.4 + mGlow * 0.5)})`);
+          g.addColorStop(1, "rgba(0,0,0,0)");
+          kCtx.fillStyle = g;
+          kCtx.fillRect(10, 16, 108, 172);
+        }
+        canvases.set(name, kc);
+      };
+      drawManiaKey("mania-key1", c1, false);
+      drawManiaKey("mania-key1D", c1, true);
+      drawManiaKey("mania-key2", c2, false);
+      drawManiaKey("mania-key2D", c2, true);
+      if (is7K) {
+        drawManiaKey("mania-keyS", cS, false);
+        drawManiaKey("mania-keySD", cS, true);
+      }
+
+      const [msl, mslCtx] = makeCanvas(40, 128);
+      mslCtx.fillStyle = state.hud.bgColor || "#141824";
+      mslCtx.fillRect(0, 0, 40, 128);
+      mslCtx.fillStyle = stageBorderColor;
+      mslCtx.fillRect(34, 0, 6, 128);
+      canvases.set("mania-stage-left", msl);
+
+      const [msr, msrCtx] = makeCanvas(40, 128);
+      msrCtx.fillStyle = state.hud.bgColor || "#141824";
+      msrCtx.fillRect(0, 0, 40, 128);
+      msrCtx.fillStyle = stageBorderColor;
+      msrCtx.fillRect(0, 0, 6, 128);
+      canvases.set("mania-stage-right", msr);
+    }
     groups.set("modes", g);
   }
 

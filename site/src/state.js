@@ -79,14 +79,78 @@ export const DEFAULT_STATE = {
     maniaStyle: "bars",       // bars | circles | arrows
     catchHyperDash: "#ff4466",
     previewMode: "osu",       // osu | taiko | catch | mania
+    taiko: {
+      enabled: false,
+      donColor: "#ff66aa",
+      katColor: "#58c4ff",
+      rimColor: "#ffffff",
+      rimWidth: 16,
+      glowStrength: 0.45,
+      noteScale: 1.0,
+      bigNoteScale: 1.25,
+      drumInnerColor: "#ff66aa",
+      drumOuterColor: "#58c4ff",
+      railColor: "#ff66aa",
+    },
+    catch: {
+      enabled: false,
+      appleColor: "#ff66aa",
+      pearColor: "#8ae9b4",
+      grapesColor: "#a78bfa",
+      orangeColor: "#ffce6b",
+      dropColor: "#58c4ff",
+      rimWidth: 16,
+      glowStrength: 0.35,
+      hyperDashColor: "#ff4466",
+      hyperDashGlow: 0.6,
+      catcherColor: "#58c4ff",
+      catcherWidth: 248,
+      railColor: "#ff4466",
+    },
+    mania: {
+      enabled: false,
+      keys: 4,                // 4 | 7
+      style: "bars",          // bars | circles | arrows
+      columnWidth: 68,
+      hitPosition: 402,
+      noteHeight: 44,
+      noteColor1: "#58c4ff",
+      noteColor2: "#ff66aa",
+      noteColorS: "#ffce6b",
+      keyPressColor: "#ffffff",
+      borderWidth: 4,
+      glowStrength: 0.55,
+      stageBorderColor: "#ff66aa",
+      judgementLineColor: "#d2e0f5",
+    },
   },
   imports: [],              // imported skins: [{ id, name, author, files, ini, provenance }]
   sources: new Map(),       // filename -> import id (absent = procedural generated / excluded)
   iniOverrides: new Map(),  // "Section::Key" -> { section, key, value, importId }
 };
 
+export function syncModeCompat(modes) {
+  if (!modes || typeof modes !== "object") return modes;
+  if (!modes.taiko) modes.taiko = structuredClone(DEFAULT_STATE.modes.taiko);
+  if (!modes.catch) modes.catch = structuredClone(DEFAULT_STATE.modes.catch);
+  if (!modes.mania) modes.mania = structuredClone(DEFAULT_STATE.modes.mania);
+
+  modes.includeTaiko = Boolean(modes.taiko.enabled);
+  modes.taikoDon = modes.taiko.donColor;
+  modes.taikoKat = modes.taiko.katColor;
+
+  modes.includeCatch = Boolean(modes.catch.enabled);
+  modes.catchHyperDash = modes.catch.hyperDashColor;
+
+  modes.includeMania = Boolean(modes.mania.enabled);
+  modes.maniaKeys = Number(modes.mania.keys) === 7 ? 7 : 4;
+  modes.maniaStyle = modes.mania.style || "bars";
+  return modes;
+}
+
 export function cloneState(s = DEFAULT_STATE) {
   const copy = structuredClone({ ...s, imports: undefined, sources: undefined, iniOverrides: undefined });
+  syncModeCompat(copy.modes);
   copy.imports = [];
   copy.sources = new Map(s.sources || []);
   copy.iniOverrides = new Map(s.iniOverrides || []);

@@ -74,8 +74,8 @@ export function buildSkinIni(state) {
   put("General", "LayeredHitSounds", 1);
 
   combos.forEach((c, idx) => put("Colours", `Combo${idx + 1}`, hexToRgbTuple(c, state.colors).join(",")));
-  put("Colours", "SliderBorder", hexToRgbTuple(state.colors.sliderBorder).join(","));
-  put("Colours", "SliderTrackOverride", hexToRgbTuple(state.colors.sliderTrack).join(","));
+  put("Colours", "SliderBorder", hexToRgbTuple(state.colors.sliderBorder, state.colors).join(","));
+  put("Colours", "SliderTrackOverride", hexToRgbTuple(state.colors.sliderTrack, state.colors).join(","));
 
   put("Fonts", "HitCirclePrefix", "default");
   put("Fonts", "HitCircleOverlap", overlap);
@@ -85,9 +85,14 @@ export function buildSkinIni(state) {
   put("Fonts", "ComboOverlap", state.fonts.scoreOverlap);
 
   const modes = state.modes || {};
-  if (modes.includeCatch) {
-    const hd = hexToRgbTuple(modes.catchHyperDash || "#ff4466", state.colors).join(",");
-    const ai = hexToRgbTuple(state.colors.combos[0], state.colors).join(",");
+  const catchCfg = modes.catch || {};
+  const maniaCfg = modes.mania || {};
+  const catchEnabled = catchCfg.enabled !== undefined ? Boolean(catchCfg.enabled) : Boolean(modes.includeCatch);
+  const maniaEnabled = maniaCfg.enabled !== undefined ? Boolean(maniaCfg.enabled) : Boolean(modes.includeMania);
+
+  if (catchEnabled) {
+    const hd = hexToRgbTuple(catchCfg.hyperDashColor || modes.catchHyperDash || "#ff4466", state.colors).join(",");
+    const ai = hexToRgbTuple(catchCfg.catcherColor || state.colors.combos[0] || "#58c4ff", state.colors).join(",");
     put("CatchTheBeat", "HyperDash", hd);
     put("CatchTheBeat", "HyperDashFruit", hd);
     put("CatchTheBeat", "HyperDashAfterImage", ai);
@@ -108,24 +113,28 @@ export function buildSkinIni(state) {
     lines.push("");
   }
 
-  if (modes.includeMania) {
+  if (maniaEnabled) {
     const c = state.colors.combos;
     const rgb = (hex) => hexToRgbTuple(hex, state.colors).join(",");
-    const c1 = rgb(c[0] || "#58c4ff");
-    const c2 = rgb(c[1] || "#ff66aa");
-    const c3 = rgb(c[2] || "#8ae9b4");
-    const c4 = rgb(c[3] || "#ffce6b");
-    const kCount = Number(modes.maniaKeys) === 7 ? 7 : 4;
+    const c1 = rgb(maniaCfg.noteColor1 || c[0] || "#58c4ff");
+    const c2 = rgb(maniaCfg.noteColor2 || c[1] || "#ff66aa");
+    const cS = rgb(maniaCfg.noteColorS || c[3] || "#ffce6b");
+    const kCount = Number(maniaCfg.keys ?? modes.maniaKeys) === 7 ? 7 : 4;
+    const colW = Math.max(32, Math.min(120, Math.round(Number(maniaCfg.columnWidth) || (kCount === 7 ? 52 : 68))));
+    const hitPos = Math.max(240, Math.min(480, Math.round(Number(maniaCfg.hitPosition) || 402)));
+    const stageCol = rgb(maniaCfg.stageBorderColor || state.hud.accent || "#ff66aa");
+    const judgeCol = rgb(maniaCfg.judgementLineColor || state.colors.sliderBorder || "#d2e0f5");
+    const pressCol = rgb(maniaCfg.keyPressColor || "#ffffff");
 
     const mb = kCount === 7
       ? {
           keys: 7,
-          widths: "52,52,52,56,52,52,52",
-          colours: [c1, c2, c1, c4, c1, c2, c1],
+          widths: `${colW},${colW},${colW},${colW + 4},${colW},${colW},${colW}`,
+          colours: [c1, c2, c1, cS, c1, c2, c1],
         }
       : {
           keys: 4,
-          widths: "68,68,68,68",
+          widths: `${colW},${colW},${colW},${colW}`,
           colours: [c1, c2, c2, c1],
         };
 
@@ -133,13 +142,14 @@ export function buildSkinIni(state) {
     lines.push(`Keys: ${mb.keys}`);
     lines.push(`ColumnStart: 136`);
     lines.push(`ColumnWidth: ${mb.widths}`);
-    lines.push(`HitPosition: 402`);
+    lines.push(`HitPosition: ${hitPos}`);
     lines.push(`JudgementLine: 1`);
     lines.push(`ScorePosition: 325`);
     lines.push(`ComboPosition: 111`);
     lines.push(`LightFramePerSecond: 60`);
-    lines.push(`ColourJudgementLine: ${rgb(state.colors.sliderBorder)}`);
-    lines.push(`ColourKeyWarning: ${c3}`);
+    lines.push(`ColourColumnLine: ${stageCol}`);
+    lines.push(`ColourJudgementLine: ${judgeCol}`);
+    lines.push(`ColourKeyWarning: ${pressCol}`);
     lines.push(`ColourBreak: 255,0,0`);
     mb.colours.forEach((col, i) => lines.push(`Colour${i + 1}: ${col}`));
     lines.push("");
