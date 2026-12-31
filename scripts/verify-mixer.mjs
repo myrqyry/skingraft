@@ -161,7 +161,7 @@ async function main() {
     await page.waitForTimeout(800);
     await openAllDetails();
     await page.check('input[data-mix-key="General::SpinnerFrequencyModulate"]');
-    await page.waitForTimeout(2000);
+    await waitReady();
     const iniPreviewText = await page.$eval("#iniPreview", (el) => el.textContent);
     assert(iniPreviewText.includes("SpinnerFrequencyModulate: 0"), "applied skin.ini setting not shown in preview");
     const zip3 = await exportZip();

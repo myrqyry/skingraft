@@ -362,13 +362,26 @@ export async function generateAllSprites(state) {
   }
 
   // Convert to PNG byte map (@2x + optional SD 1x), honoring imported overrides
+  // ABI Linker fix: when an imported skin provides @2x but not 1x, derive the
+  // 1x by downsampling the imported @2x canvas, not the procedural 2x.
   const files = new Map();
   for (const [base, canvas2x] of canvases.entries()) {
     const name2x = `${base}@2x.png`;
     const name1x = `${base}.png`;
     files.set(name2x, resolveImportedBytes(state, name2x) ?? await canvasToPngBytes(canvas2x));
     if (state.meta.includeSD) {
-      files.set(name1x, resolveImportedBytes(state, name1x) ?? await canvasToPngBytes(downsampleHalf(canvas2x)));
+      if (resolveImportedBytes(state, name1x)) {
+        files.set(name1x, resolveImportedBytes(state, name1x));
+      } else {
+        const src2x = resolveImportedBytes(state, name2x);
+        if (src2x) {
+          const decoded = await imageBytesToCanvas(src2x);
+          if (decoded) files.set(name1x, await canvasToPngBytes(downsampleHalf(decoded)));
+          else files.set(name1x, await canvasToPngBytes(downsampleHalf(canvas2x)));
+        } else {
+          files.set(name1x, await canvasToPngBytes(downsampleHalf(canvas2x)));
+        }
+      }
     }
   }
 
