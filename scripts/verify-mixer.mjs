@@ -66,6 +66,23 @@ async function main() {
 
   const server = http.createServer((req, res) => {
     const urlPath = (req.url || "/").split("?")[0];
+    if (urlPath === "/favicon.ico") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    if (urlPath.startsWith("/screenshots/")) {
+      const rel = urlPath.slice("/screenshots/".length);
+      const fp = path.join(ROOT, "public", "screenshots", rel);
+      if (!fs.existsSync(fp)) {
+        res.writeHead(404);
+        res.end("Not found");
+        return;
+      }
+      res.writeHead(200, { "Content-Type": MIME[path.extname(fp)] || "application/octet-stream" });
+      fs.createReadStream(fp).pipe(res);
+      return;
+    }
     const fp = path.join(ROOT, urlPath === "/" ? "index.html" : urlPath);
     if (!fs.existsSync(fp) || fs.statSync(fp).isDirectory()) {
       res.writeHead(404);
@@ -86,8 +103,8 @@ async function main() {
     browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined });
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, colorScheme: "dark" });
     const page = await ctx.newPage();
-    page.on("pageerror", (e) => { errors.push(`pageerror: ${e.message}`); console.log('[pageerror]', e.message); });
-    page.on("console", (m) => { if (m.type() === "error") errors.push(`console.error: ${m.text()}`); console.log('[console.' + m.type() + ']', m.text()); });
+    page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+    page.on("console", (m) => { if (m.type() === "error") errors.push(`console.error: ${m.text()}`); });
 
     const waitReady = () => page.waitForSelector('html[data-showcase-ready="true"]', { timeout: 15000 });
 

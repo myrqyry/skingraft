@@ -8,9 +8,13 @@ function makeCanvas(w, h) {
   return [c, c.getContext("2d")];
 }
 
-async function canvasToPngBytes(canvas) {
-  const blob = await new Promise((res) => canvas.toBlob(res, "image/png"));
-  return new Uint8Array(await blob.arrayBuffer());
+function canvasToPngBytes(canvas) {
+  const dataUrl = canvas.toDataURL("image/png");
+  const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
+  const bin = atob(base64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
 }
 
 function downsampleHalf(srcCanvas) {
@@ -368,7 +372,7 @@ export async function generateAllSprites(state) {
   for (const [base, canvas2x] of canvases.entries()) {
     const name2x = `${base}@2x.png`;
     const name1x = `${base}.png`;
-    files.set(name2x, resolveImportedBytes(state, name2x) ?? await canvasToPngBytes(canvas2x));
+    files.set(name2x, resolveImportedBytes(state, name2x) ?? canvasToPngBytes(canvas2x));
     if (state.meta.includeSD) {
       if (resolveImportedBytes(state, name1x)) {
         files.set(name1x, resolveImportedBytes(state, name1x));
@@ -376,10 +380,10 @@ export async function generateAllSprites(state) {
         const src2x = resolveImportedBytes(state, name2x);
         if (src2x) {
           const decoded = await imageBytesToCanvas(src2x);
-          if (decoded) files.set(name1x, await canvasToPngBytes(downsampleHalf(decoded)));
-          else files.set(name1x, await canvasToPngBytes(downsampleHalf(canvas2x)));
+          if (decoded) files.set(name1x, canvasToPngBytes(downsampleHalf(decoded)));
+          else files.set(name1x, canvasToPngBytes(downsampleHalf(canvas2x)));
         } else {
-          files.set(name1x, await canvasToPngBytes(downsampleHalf(canvas2x)));
+          files.set(name1x, canvasToPngBytes(downsampleHalf(canvas2x)));
         }
       }
     }
