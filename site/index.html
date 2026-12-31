@@ -43,6 +43,7 @@
         <button class="tab" role="tab" aria-selected="false" data-tab="cursor">Cursor &amp; Followpoints</button>
         <button class="tab" role="tab" aria-selected="false" data-tab="hud">Healthbar &amp; Judgements</button>
         <button class="tab" role="tab" aria-selected="false" data-tab="audio">Hitsounds &amp; Lazer</button>
+        <button class="tab" role="tab" aria-selected="false" data-tab="modes">Modes</button>
         <button class="tab" role="tab" aria-selected="false" data-tab="mixer">Mixer &amp; Files</button>
       </nav>
       <div id="controlsHost" class="controls-host"></div>
@@ -54,6 +55,12 @@
           <button class="chip active" data-preview="gameplay" type="button">Gameplay</button>
           <button class="chip" data-preview="sheet" type="button">Sprite Sheet</button>
           <button class="chip" data-preview="ini" type="button">skin.ini &amp; JSON</button>
+          <div class="mode-switcher" role="group" aria-label="Preview game mode">
+            <button class="mode-pill active" data-stage-mode="osu" type="button">osu!</button>
+            <button class="mode-pill" data-stage-mode="taiko" type="button">Taiko</button>
+            <button class="mode-pill" data-stage-mode="catch" type="button">Catch</button>
+            <button class="mode-pill" data-stage-mode="mania" type="button">Mania</button>
+          </div>
         </div>
         <div class="preview-options">
           <label class="inline-check"><input id="toggleApproach" type="checkbox" checked> Approach</label>

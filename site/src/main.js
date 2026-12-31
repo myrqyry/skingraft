@@ -14,21 +14,15 @@ let previewController = null;
 let galleryItems = [];
 let lightboxIndex = 0;
 let lastFocused = null;
+let rebuildTimer = 0;
+let rebuildSeq = 0;
+let sheetDirty = true;
 
 const el = (id) => document.getElementById(id);
 
-async function rebuildAssets() {
-  document.documentElement.dataset.showcaseReady = "false";
-  el("statusBadge").textContent = "Rendering...";
-  const { canvases, files } = await generateAllSprites(state);
-  currentSprites = canvases;
-  currentPngFiles = files;
-
-  el("iniPreview").textContent = buildSkinIni(state);
-  el("lazerPreview").textContent = buildSkinInfoJson(state);
-
+function renderSpriteGrid(canvases) {
   const grid = el("spriteGrid");
-  grid.innerHTML = "";
+  const frag = document.createDocumentFragment();
   for (const [name, canvas] of canvases.entries()) {
     const card = document.createElement("div");
     card.className = "sprite-card";
@@ -38,7 +32,41 @@ async function rebuildAssets() {
     const label = document.createElement("span");
     label.textContent = `${name}@2x.png (${canvas.width}x${canvas.height})`;
     card.append(img, label);
-    grid.appendChild(card);
+    frag.appendChild(card);
+  }
+  grid.innerHTML = "";
+  grid.appendChild(frag);
+  sheetDirty = false;
+}
+
+function scheduleRebuild(delayMs = 100) {
+  if (rebuildTimer) clearTimeout(rebuildTimer);
+  el("statusBadge").textContent = "Updating...";
+  rebuildTimer = setTimeout(() => {
+    rebuildTimer = 0;
+    rebuildAssets();
+  }, delayMs);
+}
+
+async function rebuildAssets() {
+  if (rebuildTimer) {
+    clearTimeout(rebuildTimer);
+    rebuildTimer = 0;
+  }
+  const seq = ++rebuildSeq;
+  document.documentElement.dataset.showcaseReady = "false";
+  el("statusBadge").textContent = "Rendering...";
+  const { canvases, files } = await generateAllSprites(state);
+  if (seq !== rebuildSeq) return;
+  currentSprites = canvases;
+  currentPngFiles = files;
+
+  el("iniPreview").textContent = buildSkinIni(state);
+  el("lazerPreview").textContent = buildSkinInfoJson(state);
+
+  sheetDirty = true;
+  if (el("sheetPane")?.classList.contains("active")) {
+    renderSpriteGrid(canvases);
   }
 
   if (previewController) previewController.redraw();
@@ -71,7 +99,7 @@ function rangeField(label, value, min, max, step, onInput) {
   input.addEventListener("input", () => {
     val.textContent = input.value;
     onInput(Number(input.value));
-    rebuildAssets();
+    scheduleRebuild(100);
   });
   wrap.append(row, input);
   return wrap;
@@ -122,7 +150,7 @@ function renderTabControls() {
       chip.className = "combo-chip";
       const inp = document.createElement("input");
       inp.type = "color"; inp.value = hex;
-      inp.addEventListener("input", () => { state.colors.combos[idx] = inp.value; rebuildAssets(); });
+      inp.addEventListener("input", () => { state.colors.combos[idx] = inp.value; scheduleRebuild(100); });
       chip.append(inp, document.createTextNode(`C${idx + 1}`));
       paletteWrap.appendChild(chip);
     });
@@ -203,6 +231,54 @@ function renderTabControls() {
           ["crisp_synth", "Crisp Synth"],
         ], (v) => { state.audio.preset = v; }),
         rangeField("Audio Volume", state.audio.volume, 0.1, 1, 0.05, (v) => { state.audio.volume = v; }),
+      ]),
+    );
+  } else if (activeTab === "modes") {
+    const checkRow = (label, checked, onChange) => {
+      const wrap = document.createElement("label");
+      wrap.className = "mode-check-row";
+      const txt = document.createElement("span");
+      txt.textContent = label;
+      const inp = document.createElement("input");
+      inp.type = "checkbox";
+      inp.checked = checked;
+      inp.addEventListener("change", () => { onChange(inp.checked); rebuildAssets(); });
+      wrap.append(txt, inp);
+      return wrap;
+    };
+    const colorRow = (label, value, onInput) => {
+      const wrap = document.createElement("label");
+      wrap.className = "mode-color-row";
+      const txt = document.createElement("span");
+      txt.textContent = label;
+      const inp = document.createElement("input");
+      inp.type = "color";
+      inp.value = value;
+      inp.addEventListener("input", () => { onInput(inp.value); scheduleRebuild(100); });
+      wrap.append(txt, inp);
+      return wrap;
+    };
+    host.append(
+      group("Multi-Mode DNA Graft", [
+        checkRow("Include osu!taiko sprites", state.modes.includeTaiko, (v) => { state.modes.includeTaiko = v; }),
+        colorRow("Taiko Don", state.modes.taikoDon, (v) => { state.modes.taikoDon = v; }),
+        colorRow("Taiko Kat", state.modes.taikoKat, (v) => { state.modes.taikoKat = v; }),
+      ]),
+      group("osu!catch", [
+        checkRow("Include osu!catch sprites + INI", state.modes.includeCatch, (v) => { state.modes.includeCatch = v; }),
+        colorRow("HyperDash Color", state.modes.catchHyperDash, (v) => { state.modes.catchHyperDash = v; }),
+      ]),
+      group("osu!mania", [
+        checkRow("Include osu!mania sprites + 4K/7K INI", state.modes.includeMania, (v) => { state.modes.includeMania = v; }),
+        selectField("Preview Keycount", String(state.modes.maniaKeys), [
+          ["4", "4K (D F J K)"],
+          ["7", "7K (S D F Space J K L)"],
+        ], (v) => { state.modes.maniaKeys = Number(v); }),
+        selectField("Note Style", state.modes.maniaStyle, [
+          ["bars", "Bars"],
+          ["circles", "Circles"],
+          ["arrows", "Arrows"],
+        ], (v) => { state.modes.maniaStyle = v; }),
       ]),
     );
   } else if (activeTab === "mixer") {
@@ -452,6 +528,20 @@ function wireEvents() {
       btn.classList.add("active");
       const mode = btn.dataset.preview;
       ["gameplayPane", "sheetPane", "iniPane"].forEach((id) => el(id).classList.toggle("active", id.startsWith(mode)));
+      if (mode === "sheet" && sheetDirty) renderSpriteGrid(currentSprites);
+    });
+  });
+
+  document.querySelectorAll(".mode-pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".mode-pill").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      const next = btn.dataset.stageMode;
+      state.modes.previewMode = next;
+      // Ensure Gameplay pane is visible when switching stage mode
+      document.querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c.dataset.preview === "gameplay"));
+      ["gameplayPane", "sheetPane", "iniPane"].forEach((id) => el(id).classList.toggle("active", id === "gameplayPane"));
+      previewController?.setMode(next);
     });
   });
 

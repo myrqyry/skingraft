@@ -84,6 +84,15 @@ export function buildSkinIni(state) {
   put("Fonts", "ComboPrefix", "score");
   put("Fonts", "ComboOverlap", state.fonts.scoreOverlap);
 
+  const modes = state.modes || {};
+  if (modes.includeCatch) {
+    const hd = hexToRgbTuple(modes.catchHyperDash || "#ff4466", state.colors).join(",");
+    const ai = hexToRgbTuple(state.colors.combos[0], state.colors).join(",");
+    put("CatchTheBeat", "HyperDash", hd);
+    put("CatchTheBeat", "HyperDashFruit", hd);
+    put("CatchTheBeat", "HyperDashAfterImage", ai);
+  }
+
   for (const [, ov] of state.iniOverrides || []) {
     if (!sections.has(ov.section)) sections.set(ov.section, []);
     const list = sections.get(ov.section);
@@ -98,6 +107,45 @@ export function buildSkinIni(state) {
     for (const [key, value] of entries) lines.push(`${key}: ${value}`);
     lines.push("");
   }
+
+  if (modes.includeMania) {
+    const c = state.colors.combos;
+    const rgb = (hex) => hexToRgbTuple(hex, state.colors).join(",");
+    const c1 = rgb(c[0] || "#58c4ff");
+    const c2 = rgb(c[1] || "#ff66aa");
+    const c3 = rgb(c[2] || "#8ae9b4");
+    const c4 = rgb(c[3] || "#ffce6b");
+
+    const maniaBlocks = [
+      {
+        keys: 4,
+        widths: "68,68,68,68",
+        colours: [c1, c2, c2, c1],
+      },
+      {
+        keys: 7,
+        widths: "52,52,52,56,52,52,52",
+        colours: [c1, c2, c1, c4, c1, c2, c1],
+      },
+    ];
+    for (const mb of maniaBlocks) {
+      lines.push("[Mania]");
+      lines.push(`Keys: ${mb.keys}`);
+      lines.push(`ColumnStart: 136`);
+      lines.push(`ColumnWidth: ${mb.widths}`);
+      lines.push(`HitPosition: 402`);
+      lines.push(`JudgementLine: 1`);
+      lines.push(`ScorePosition: 325`);
+      lines.push(`ComboPosition: 111`);
+      lines.push(`LightFramePerSecond: 60`);
+      lines.push(`ColourJudgementLine: ${rgb(state.colors.sliderBorder)}`);
+      lines.push(`ColourKeyWarning: ${c3}`);
+      lines.push(`ColourBreak: 255,0,0`);
+      mb.colours.forEach((col, i) => lines.push(`Colour${i + 1}: ${col}`));
+      lines.push("");
+    }
+  }
+
   return lines.join("\r\n");
 }
 

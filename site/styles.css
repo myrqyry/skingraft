@@ -64,6 +64,27 @@ html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); f
   border-radius: 999px; padding: 5px 12px; font-size: 0.78rem; font-weight: 600; cursor: pointer;
 }
 .chip.active { background: var(--surface-2); color: var(--text); border-color: var(--accent-2); }
+.mode-switcher {
+  display: inline-flex; align-items: center; gap: 2px; padding: 2px;
+  border-radius: 999px; background: var(--bg); border: 1px solid var(--border);
+}
+.mode-pill {
+  background: transparent; color: var(--muted); border: 0; border-radius: 999px;
+  padding: 4px 10px; font-size: 0.74rem; font-weight: 700; cursor: pointer;
+}
+.mode-pill:hover { color: var(--text); }
+.mode-pill.active { background: var(--surface-2); color: var(--accent-2); }
+.mode-check-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: 0.8rem; cursor: pointer;
+}
+.mode-check-row input[type="checkbox"] { accent-color: var(--accent); }
+.mode-color-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.8rem;
+}
+.mode-color-row input[type="color"] {
+  width: 36px; height: 24px; padding: 0; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); cursor: pointer;
+}
 .inline-check { display: inline-flex; align-items: center; gap: 4px; font-size: 0.78rem; color: var(--muted); }
 .status-badge { font-size: 0.74rem; padding: 3px 9px; border-radius: 999px; background: rgba(88,196,255,0.14); color: var(--accent-2); }
 .pane { display: none; }

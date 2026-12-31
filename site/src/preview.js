@@ -1,21 +1,230 @@
 import { hexToRgbTuple } from "./ini.js";
+import { playHitsound } from "./wav.js";
+
+const activeControllers = new WeakMap();
 
 export function startPreview(canvas, getState, getCanvases) {
+  const prev = activeControllers.get(canvas);
+  if (prev) prev.destroy();
+
   const ctx = canvas.getContext("2d");
   const frozen = new URLSearchParams(location.search).get("frozen") === "1";
   let t = 0;
+  let frameStep = 1;
+  let rafId = 0;
+  let lastTime = 0;
+  let destroyed = false;
+  let activeMode = null;
+  let cleanupModeListeners = () => {};
 
-  function drawFrame() {
-    const state = getState();
-    const sprites = getCanvases();
-    const w = canvas.width;
-    const h = canvas.height;
-    ctx.clearRect(0, 0, w, h);
+  // Reusable offscreen canvas for multiplicative hitcircle tinting
+  const tintCanvas = document.createElement("canvas");
+  tintCanvas.width = 128;
+  tintCanvas.height = 128;
+  const tintCtx = tintCanvas.getContext("2d");
 
-    // Background
-    ctx.fillStyle = document.getElementById("toggleDarkBg")?.checked ? "#080a10" : "#1c2233";
-    ctx.fillRect(0, 0, w, h);
+  // Taiko state
+  const taiko = {
+    notes: [],
+    nextSpawn: 0,
+    flashDon: 0,
+    flashKat: 0,
+    flashFinisher: 0,
+    lastDonKey: { key: "", time: 0 },
+    lastKatKey: { key: "", time: 0 },
+    combo: 0,
+    lastJudge: "",
+    judgeTimer: 0,
+    hitX: 280,
+    trackY: 360,
+  };
 
+  // Catch state
+  const catchSt = {
+    fruits: [],
+    nextSpawn: 0,
+    catcherX: 640,
+    targetX: 640,
+    shiftHeld: false,
+    leftHeld: false,
+    rightHeld: false,
+    trail: [],
+    combo: 0,
+    failTimer: 0,
+    kiaiTimer: 0,
+  };
+
+  // Mania state
+  const mania = {
+    notes: [],
+    nextSpawn: 0,
+    pressed: new Set(),
+    flash: new Map(),
+    combo: 0,
+    lastJudge: "",
+    judgeTimer: 0,
+  };
+
+  function getActiveMode(state) {
+    if (frozen) return "osu";
+    return state.modes?.previewMode || "osu";
+  }
+
+  function rgbStr([r, g, b], a = 1) {
+    return a === 1 ? `rgb(${r},${g},${b})` : `rgba(${r},${g},${b},${a})`;
+  }
+
+  function attachListenersForMode(mode) {
+    cleanupModeListeners();
+    activeMode = mode;
+    if (frozen || mode === "osu") {
+      cleanupModeListeners = () => {};
+      return;
+    }
+
+    if (mode === "taiko") {
+      const onKeyDown = (e) => {
+        if (e.repeat) return;
+        const k = e.key.toLowerCase();
+        if (!["d", "f", "j", "k"].includes(k)) return;
+        const tag = document.activeElement?.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+        const state = getState();
+        const now = performance.now();
+        const isDon = k === "f" || k === "j";
+        let isFinisher = false;
+
+        if (isDon) {
+          taiko.flashDon = 1;
+          if (taiko.lastDonKey.key && taiko.lastDonKey.key !== k && now - taiko.lastDonKey.time < 65) {
+            isFinisher = true;
+            taiko.flashFinisher = 1;
+          }
+          taiko.lastDonKey = { key: k, time: now };
+          playHitsound(isFinisher ? "drum-hitfinish.wav" : "normal-hitnormal.wav", state);
+        } else {
+          taiko.flashKat = 1;
+          if (taiko.lastKatKey.key && taiko.lastKatKey.key !== k && now - taiko.lastKatKey.time < 65) {
+            isFinisher = true;
+            taiko.flashFinisher = 1;
+          }
+          taiko.lastKatKey = { key: k, time: now };
+          playHitsound(isFinisher ? "drum-hitfinish.wav" : "drum-hitclap.wav", state);
+        }
+
+        // Hit closest note
+        const want = isDon ? "don" : "kat";
+        let best = -1;
+        let bestDist = 90;
+        for (let i = 0; i < taiko.notes.length; i++) {
+          const n = taiko.notes[i];
+          if (n.hit) continue;
+          const d = Math.abs(n.x - taiko.hitX);
+          if (d < bestDist) { bestDist = d; best = i; }
+        }
+        if (best >= 0) {
+          const note = taiko.notes[best];
+          if (note.type === want && bestDist < 72) {
+            note.hit = true;
+            taiko.combo++;
+            taiko.lastJudge = bestDist < 34 ? "300" : "100";
+          } else {
+            note.hit = true;
+            taiko.combo = 0;
+            taiko.lastJudge = "X";
+          }
+          taiko.judgeTimer = 28;
+        }
+      };
+      window.addEventListener("keydown", onKeyDown);
+      cleanupModeListeners = () => window.removeEventListener("keydown", onKeyDown);
+      return;
+    }
+
+    if (mode === "catch") {
+      const onMove = (e) => {
+        const rect = canvas.getBoundingClientRect();
+        if (!rect.width) return;
+        const relX = ((e.clientX - rect.left) / rect.width) * canvas.width;
+        catchSt.targetX = Math.max(80, Math.min(canvas.width - 80, relX));
+      };
+      const onKeyDown = (e) => {
+        const tag = document.activeElement?.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+        if (e.key === "Shift") catchSt.shiftHeld = true;
+        if (e.key === "ArrowLeft") catchSt.leftHeld = true;
+        if (e.key === "ArrowRight") catchSt.rightHeld = true;
+      };
+      const onKeyUp = (e) => {
+        if (e.key === "Shift") catchSt.shiftHeld = false;
+        if (e.key === "ArrowLeft") catchSt.leftHeld = false;
+        if (e.key === "ArrowRight") catchSt.rightHeld = false;
+      };
+      canvas.addEventListener("mousemove", onMove);
+      window.addEventListener("keydown", onKeyDown);
+      window.addEventListener("keyup", onKeyUp);
+      cleanupModeListeners = () => {
+        canvas.removeEventListener("mousemove", onMove);
+        window.removeEventListener("keydown", onKeyDown);
+        window.removeEventListener("keyup", onKeyUp);
+        catchSt.shiftHeld = false;
+        catchSt.leftHeld = false;
+        catchSt.rightHeld = false;
+      };
+      return;
+    }
+
+    if (mode === "mania") {
+      const keysFor = (kCount) => kCount === 7 ? ["s", "d", "f", " ", "j", "k", "l"] : ["d", "f", "j", "k"];
+      const onKeyDown = (e) => {
+        const tag = document.activeElement?.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+        const state = getState();
+        const kCount = Number(state.modes?.maniaKeys) === 7 ? 7 : 4;
+        const keys = keysFor(kCount);
+        const k = e.key.toLowerCase();
+        const lane = keys.indexOf(k);
+        if (lane < 0) return;
+        if (k === " ") e.preventDefault();
+        if (mania.pressed.has(lane)) return;
+        mania.pressed.add(lane);
+        mania.flash.set(lane, 1);
+
+        playHitsound(lane === 3 && kCount === 7 ? "soft-hitclap.wav" : "normal-hitnormal.wav", state);
+
+        const hitY = 580;
+        let best = -1;
+        let bestDist = 78;
+        for (let i = 0; i < mania.notes.length; i++) {
+          const n = mania.notes[i];
+          if (n.hit || n.lane !== lane) continue;
+          const d = Math.abs(n.y - hitY);
+          if (d < bestDist) { bestDist = d; best = i; }
+        }
+        if (best >= 0) {
+          mania.notes[best].hit = true;
+          mania.combo++;
+          mania.lastJudge = bestDist < 28 ? "300" : "100";
+          mania.judgeTimer = 26;
+        }
+      };
+      const onKeyUp = (e) => {
+        const state = getState();
+        const kCount = Number(state.modes?.maniaKeys) === 7 ? 7 : 4;
+        const lane = keysFor(kCount).indexOf(e.key.toLowerCase());
+        if (lane >= 0) mania.pressed.delete(lane);
+      };
+      window.addEventListener("keydown", onKeyDown);
+      window.addEventListener("keyup", onKeyUp);
+      cleanupModeListeners = () => {
+        window.removeEventListener("keydown", onKeyDown);
+        window.removeEventListener("keyup", onKeyUp);
+        mania.pressed.clear();
+      };
+    }
+  }
+
+  function drawStandard(state, sprites, w, h) {
     // Healthbar preview
     const hbg = sprites.get("scorebar-bg");
     const hcol = sprites.get("scorebar-colour");
@@ -97,13 +306,472 @@ export function startPreview(canvas, getState, getCanvases) {
     const cy = frozen ? 370 : 360 + Math.sin(t * 0.06) * 110;
     if (trl) ctx.drawImage(trl, cx - 36, cy - 36, 48, 48);
     if (cur) ctx.drawImage(cur, cx - 28, cy - 28, 56, 56);
+  }
 
-    if (!frozen) {
-      t++;
-      requestAnimationFrame(drawFrame);
+  function drawTaiko(state, sprites, w, h) {
+    const donRgb = hexToRgbTuple(state.modes?.taikoDon || state.colors.combos[1] || "#ff66aa", state.colors);
+    const katRgb = hexToRgbTuple(state.modes?.taikoKat || state.colors.combos[0] || "#58c4ff", state.colors);
+    const trackY = taiko.trackY;
+    const trackH = 196;
+
+    // Healthbar
+    const hbg = sprites.get("scorebar-bg");
+    const hcol = sprites.get("scorebar-colour");
+    if (hbg) ctx.drawImage(hbg, 18, 14, 340, 48);
+    if (hcol) ctx.drawImage(hcol, 24, 19, 250, 15);
+
+    // Track lane
+    ctx.fillStyle = "rgba(10,13,22,0.9)";
+    ctx.fillRect(0, trackY - trackH / 2, w, trackH);
+    ctx.fillStyle = state.hud.accent || "#ff66aa";
+    ctx.fillRect(0, trackY - trackH / 2, w, 4);
+    ctx.fillRect(0, trackY + trackH / 2 - 4, w, 4);
+
+    // Drum panel left
+    ctx.fillStyle = state.hud.bgColor || "#141824";
+    ctx.fillRect(0, trackY - trackH / 2, 192, trackH);
+
+    // Finisher flash behind judgement ring
+    if (taiko.flashFinisher > 0.02) {
+      const fg = ctx.createRadialGradient(taiko.hitX, trackY, 10, taiko.hitX, trackY, 150);
+      fg.addColorStop(0, `rgba(255,255,255,${taiko.flashFinisher * 0.55})`);
+      fg.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.arc(taiko.hitX, trackY, 150, 0, Math.PI * 2);
+      ctx.fill();
+      taiko.flashFinisher *= 0.86;
+    }
+
+    // Mini drum visual
+    const drumX = 96;
+    const drumR = 64;
+    ctx.fillStyle = rgbStr(katRgb, 0.25 + taiko.flashKat * 0.7);
+    ctx.beginPath();
+    ctx.arc(drumX, trackY, drumR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = rgbStr(katRgb, 0.9);
+    ctx.lineWidth = 6;
+    ctx.stroke();
+
+    ctx.fillStyle = rgbStr(donRgb, 0.35 + taiko.flashDon * 0.65);
+    ctx.beginPath();
+    ctx.arc(drumX, trackY, drumR * 0.62, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    taiko.flashDon *= 0.82;
+    taiko.flashKat *= 0.82;
+
+    // Hit target ring
+    ctx.strokeStyle = "rgba(255,255,255,0.45)";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(taiko.hitX, trackY, 46, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Spawn & scroll notes
+    if (t >= taiko.nextSpawn) {
+      const pattern = ["don", "kat", "don", "don", "kat", "kat", "don", "kat"];
+      const type = pattern[Math.floor(t / 28) % pattern.length];
+      const big = Math.random() < 0.22;
+      taiko.notes.push({ x: w + 60, type, big, hit: false });
+      taiko.nextSpawn = t + 28 + Math.floor(Math.random() * 14);
+    }
+
+    for (const n of taiko.notes) {
+      n.x -= 6.5 * frameStep;
+      if (n.hit) continue;
+      const r = n.big ? 58 : 42;
+      const col = n.type === "don" ? donRgb : katRgb;
+      ctx.fillStyle = rgbStr(col, 0.92);
+      ctx.beginPath();
+      ctx.arc(n.x, trackY, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = state.circle.fadeMode !== "standard" ? 7 : 5;
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(0,0,0,0.28)";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(n.x, trackY, r - 6, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    taiko.notes = taiko.notes.filter((n) => n.x > -80 && !n.hit);
+
+    // Judgement & combo
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "800 32px system-ui, sans-serif";
+    ctx.textAlign = "right";
+    ctx.fillText(`${taiko.combo}x`, w - 28, 52);
+
+    if (taiko.judgeTimer > 0) {
+      taiko.judgeTimer--;
+      ctx.textAlign = "center";
+      ctx.font = "800 42px system-ui, sans-serif";
+      ctx.fillStyle = taiko.lastJudge === "300" ? "#58c4ff" : taiko.lastJudge === "100" ? "#56e39f" : "#ff5268";
+      ctx.fillText(taiko.lastJudge, taiko.hitX, trackY - 82);
+    }
+
+    ctx.textAlign = "center";
+    ctx.font = "600 18px system-ui, sans-serif";
+    ctx.fillStyle = "rgba(238,241,248,0.72)";
+    ctx.fillText("Taiko Stage — F / J = Don · D / K = Kat · F+J or D+K = Big Finisher", w / 2, h - 32);
+  }
+
+  function drawCatch(state, sprites, w, h) {
+    const hdRgb = hexToRgbTuple(state.modes?.catchHyperDash || "#ff4466", state.colors);
+    const c1 = hexToRgbTuple(state.colors.combos[0] || "#58c4ff", state.colors);
+    const railY = 580;
+
+    // Healthbar
+    const hbg = sprites.get("scorebar-bg");
+    const hcol = sprites.get("scorebar-colour");
+    if (hbg) ctx.drawImage(hbg, 18, 14, 340, 48);
+    if (hcol) ctx.drawImage(hcol, 24, 19, 250, 15);
+
+    // Movement
+    const speed = catchSt.shiftHeld ? 22 : 12;
+    if (catchSt.leftHeld) catchSt.targetX = Math.max(80, catchSt.targetX - speed);
+    if (catchSt.rightHeld) catchSt.targetX = Math.min(w - 80, catchSt.targetX + speed);
+    const lerp = catchSt.shiftHeld ? 0.36 : 0.18;
+    catchSt.catcherX += (catchSt.targetX - catchSt.catcherX) * lerp;
+
+    if (catchSt.shiftHeld) {
+      catchSt.trail.push({ x: catchSt.catcherX, a: 0.7 });
+      if (catchSt.trail.length > 10) catchSt.trail.shift();
+    }
+    for (const tr of catchSt.trail) {
+      tr.a *= 0.84;
+      ctx.fillStyle = rgbStr(hdRgb, tr.a * 0.55);
+      ctx.beginPath();
+      ctx.roundRect(tr.x - 56, railY - 12, 112, 22, 11);
+      ctx.fill();
+    }
+    catchSt.trail = catchSt.trail.filter((tr) => tr.a > 0.04);
+
+    // Spawn fruits
+    if (t >= catchSt.nextSpawn) {
+      const kinds = ["fruit-apple", "fruit-pear", "fruit-grapes", "fruit-orange", "fruit-drop"];
+      const cols = [
+        state.colors.combos[1] || "#ff66aa",
+        state.colors.combos[2] || "#8ae9b4",
+        "#a78bfa",
+        state.colors.combos[3] || "#ffce6b",
+        state.colors.combos[0] || "#58c4ff",
+      ];
+      const idx = Math.floor(Math.random() * kinds.length);
+      catchSt.fruits.push({
+        x: 160 + Math.random() * (w - 320),
+        y: -40,
+        vy: 3.6 + Math.random() * 2.2,
+        kind: kinds[idx],
+        col: hexToRgbTuple(cols[idx], state.colors),
+        r: idx === 4 ? 14 : 28,
+        hyper: Math.random() < 0.16,
+      });
+      catchSt.nextSpawn = t + 26 + Math.floor(Math.random() * 18);
+    }
+
+    // Rail
+    ctx.strokeStyle = "rgba(255,255,255,0.12)";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(80, railY);
+    ctx.lineTo(w - 80, railY);
+    ctx.stroke();
+
+    // Update & draw fruits
+    for (const f of catchSt.fruits) {
+      f.y += f.vy * frameStep;
+      const spr = sprites.get(f.kind);
+      if (f.hyper) {
+        ctx.strokeStyle = rgbStr(hdRgb, 0.85);
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, f.r + 8, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      if (spr) {
+        ctx.drawImage(spr, f.x - f.r, f.y - f.r, f.r * 2, f.r * 2);
+      } else {
+        ctx.fillStyle = rgbStr(f.col, 0.92);
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      }
+      if (!f.caught && f.y >= railY - 20 && f.y <= railY + 26 && Math.abs(f.x - catchSt.catcherX) <= 68) {
+        f.caught = true;
+        catchSt.combo++;
+        catchSt.kiaiTimer = f.hyper ? 28 : 10;
+        playHitsound(f.hyper ? "drum-hitfinish.wav" : "normal-hitnormal.wav", state);
+      } else if (!f.caught && f.y > h + 40) {
+        f.caught = true;
+        catchSt.combo = 0;
+        catchSt.failTimer = 18;
+      }
+    }
+    catchSt.fruits = catchSt.fruits.filter((f) => !f.caught && f.y <= h + 50);
+
+    // Draw catcher
+    const catcherKey = catchSt.failTimer > 0
+      ? "fruit-catcher-fail"
+      : catchSt.kiaiTimer > 0
+        ? "fruit-catcher-kiai"
+        : "fruit-catcher-idle";
+    if (catchSt.failTimer > 0) catchSt.failTimer--;
+    if (catchSt.kiaiTimer > 0) catchSt.kiaiTimer--;
+
+    const cspr = sprites.get(catcherKey);
+    if (cspr) {
+      ctx.drawImage(cspr, catchSt.catcherX - 64, railY - 46, 128, 128);
+    } else {
+      ctx.fillStyle = catchSt.shiftHeld ? rgbStr(hdRgb, 0.95) : rgbStr(c1, 0.95);
+      ctx.beginPath();
+      ctx.roundRect(catchSt.catcherX - 58, railY - 12, 116, 20, 10);
+      ctx.fill();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "800 32px system-ui, sans-serif";
+    ctx.textAlign = "right";
+    ctx.fillText(`${catchSt.combo}x`, w - 28, 52);
+
+    ctx.textAlign = "center";
+    ctx.font = "600 18px system-ui, sans-serif";
+    ctx.fillStyle = "rgba(238,241,248,0.72)";
+    ctx.fillText("Catch Stage — Move Mouse (or ←/→) · Hold Shift = HyperDash Afterimage", w / 2, h - 32);
+  }
+
+  function drawMania(state, sprites, w, h) {
+    const kCount = Number(state.modes?.maniaKeys) === 7 ? 7 : 4;
+    const style = state.modes?.maniaStyle || "bars";
+    const laneW = kCount === 7 ? 64 : 88;
+    const stageW = kCount * laneW;
+    const stageX = Math.round((w - stageW) / 2);
+    const hitY = 580;
+
+    const c1 = hexToRgbTuple(state.colors.combos[0] || "#58c4ff", state.colors);
+    const c2 = hexToRgbTuple(state.colors.combos[1] || "#ff66aa", state.colors);
+    const cS = hexToRgbTuple(state.colors.combos[3] || "#ffce6b", state.colors);
+    const keyLabels = kCount === 7 ? ["S", "D", "F", "SPC", "J", "K", "L"] : ["D", "F", "J", "K"];
+
+    const laneColor = (i) => {
+      if (kCount === 7) return i === 3 ? cS : (i === 1 || i === 5 ? c2 : c1);
+      return i === 1 || i === 2 ? c2 : c1;
+    };
+    const laneKeySuffix = (i) => {
+      if (kCount === 7) return i === 3 ? "S" : (i === 1 || i === 5 ? "2" : "1");
+      return i === 1 || i === 2 ? "2" : "1";
+    };
+
+    // Healthbar
+    const hbg = sprites.get("scorebar-bg");
+    const hcol = sprites.get("scorebar-colour");
+    if (hbg) ctx.drawImage(hbg, 18, 14, 340, 48);
+    if (hcol) ctx.drawImage(hcol, 24, 19, 250, 15);
+
+    // Stage background + side rails
+    ctx.fillStyle = "rgba(8,10,18,0.92)";
+    ctx.fillRect(stageX, 0, stageW, h);
+    ctx.fillStyle = state.hud.accent || "#ff66aa";
+    ctx.fillRect(stageX - 6, 0, 6, h);
+    ctx.fillRect(stageX + stageW, 0, 6, h);
+
+    // Lane dividers & pressed glow
+    for (let i = 0; i < kCount; i++) {
+      const lx = stageX + i * laneW;
+      ctx.strokeStyle = "rgba(255,255,255,0.08)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(lx, 0);
+      ctx.lineTo(lx, h);
+      ctx.stroke();
+
+      const fl = mania.flash.get(i) || 0;
+      if (mania.pressed.has(i) || fl > 0.02) {
+        const col = laneColor(i);
+        const alpha = mania.pressed.has(i) ? 0.25 : fl * 0.28;
+        const g = ctx.createLinearGradient(0, hitY, 0, hitY - 220);
+        g.addColorStop(0, rgbStr(col, alpha));
+        g.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = g;
+        ctx.fillRect(lx, hitY - 220, laneW, 220);
+        mania.flash.set(i, fl * 0.84);
+      }
+    }
+
+    // Judgement line
+    ctx.fillStyle = rgbStr(hexToRgbTuple(state.colors.sliderBorder, state.colors), 0.9);
+    ctx.fillRect(stageX, hitY - 2, stageW, 5);
+
+    // Spawn & draw notes
+    if (t >= mania.nextSpawn) {
+      const lane = Math.floor(Math.random() * kCount);
+      mania.notes.push({ lane, y: -40, hit: false });
+      mania.nextSpawn = t + (kCount === 7 ? 16 : 20);
+    }
+
+    for (const n of mania.notes) {
+      n.y += 7.2 * frameStep;
+      if (n.hit) continue;
+      const lx = stageX + n.lane * laneW;
+      const cx = lx + laneW / 2;
+      const col = laneColor(n.lane);
+      const suf = laneKeySuffix(n.lane);
+      const spr = sprites.get(`mania-note${suf}`);
+
+      if (spr) {
+        if (style === "bars") ctx.drawImage(spr, lx + 4, n.y - 16, laneW - 8, 32);
+        else ctx.drawImage(spr, cx - 28, n.y - 28, 56, 56);
+      } else if (style === "circles") {
+        ctx.fillStyle = rgbStr(col, 0.95);
+        ctx.beginPath();
+        ctx.arc(cx, n.y, laneW * 0.34, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = state.circle.fadeMode !== "standard" ? 5 : 3;
+        ctx.stroke();
+      } else if (style === "arrows") {
+        const s = laneW * 0.34;
+        ctx.fillStyle = rgbStr(col, 0.95);
+        ctx.beginPath();
+        ctx.moveTo(cx, n.y - s);
+        ctx.lineTo(cx + s, n.y);
+        ctx.lineTo(cx + s * 0.45, n.y);
+        ctx.lineTo(cx + s * 0.45, n.y + s);
+        ctx.lineTo(cx - s * 0.45, n.y + s);
+        ctx.lineTo(cx - s * 0.45, n.y);
+        ctx.lineTo(cx - s, n.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = rgbStr(col, 0.95);
+        ctx.beginPath();
+        ctx.roundRect(lx + 4, n.y - 14, laneW - 8, 28, 6);
+        ctx.fill();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = state.circle.fadeMode !== "standard" ? 4 : 2;
+        ctx.stroke();
+      }
+    }
+    mania.notes = mania.notes.filter((n) => !n.hit && n.y < h + 40);
+
+    // Keycaps below judgement line
+    for (let i = 0; i < kCount; i++) {
+      const lx = stageX + i * laneW;
+      const isDown = mania.pressed.has(i);
+      const col = laneColor(i);
+      const suf = laneKeySuffix(i);
+      const spr = sprites.get(`mania-key${suf}${isDown ? "D" : ""}`);
+      if (spr) {
+        ctx.drawImage(spr, lx + 2, hitY + 6, laneW - 4, 118);
+      } else {
+        ctx.fillStyle = isDown ? rgbStr(col, 0.72) : "rgba(18,22,36,0.92)";
+        ctx.beginPath();
+        ctx.roundRect(lx + 4, hitY + 10, laneW - 8, 108, 8);
+        ctx.fill();
+        ctx.strokeStyle = isDown ? "#ffffff" : rgbStr(col, 0.65);
+        ctx.lineWidth = isDown ? 4 : 2;
+        ctx.stroke();
+      }
+      ctx.fillStyle = isDown ? "#ffffff" : "rgba(238,241,248,0.65)";
+      ctx.font = "700 15px ui-monospace, monospace";
+      ctx.textAlign = "center";
+      ctx.fillText(keyLabels[i], lx + laneW / 2, hitY + 72);
+    }
+
+    // Combo & judgement
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "800 32px system-ui, sans-serif";
+    ctx.textAlign = "right";
+    ctx.fillText(`${mania.combo}x`, w - 28, 52);
+
+    if (mania.judgeTimer > 0) {
+      mania.judgeTimer--;
+      ctx.textAlign = "center";
+      ctx.font = "800 36px system-ui, sans-serif";
+      ctx.fillStyle = mania.lastJudge === "300" ? "#58c4ff" : "#56e39f";
+      ctx.fillText(mania.lastJudge, w / 2, 220);
     }
   }
 
-  drawFrame();
-  return { redraw: drawFrame };
+  function renderFrame() {
+    if (destroyed) return;
+    const state = getState();
+    const sprites = getCanvases();
+    const w = canvas.width;
+    const h = canvas.height;
+    const mode = getActiveMode(state);
+
+    if (mode !== activeMode) attachListenersForMode(mode);
+
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = document.getElementById("toggleDarkBg")?.checked ? "#080a10" : "#1c2233";
+    ctx.fillRect(0, 0, w, h);
+
+    if (mode === "taiko") drawTaiko(state, sprites, w, h);
+    else if (mode === "catch") drawCatch(state, sprites, w, h);
+    else if (mode === "mania") drawMania(state, sprites, w, h);
+    else drawStandard(state, sprites, w, h);
+  }
+
+  function tick(now) {
+    rafId = 0;
+    if (destroyed || frozen) return;
+    const dt = lastTime === 0 ? 0 : Math.min(Math.max((now - lastTime) / 1000, 0), 0.05);
+    lastTime = now;
+    t += dt * 60;
+    renderFrame();
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function startLoop() {
+    if (destroyed || frozen || rafId) return;
+    lastTime = 0;
+    rafId = requestAnimationFrame(tick);
+  }
+
+  const onVisibilityChange = () => {
+    lastTime = 0;
+  };
+  document.addEventListener("visibilitychange", onVisibilityChange);
+
+  renderFrame();
+  startLoop();
+
+  const controller = {
+    redraw: renderFrame,
+    setMode(mode) {
+      const state = getState();
+      if (state.modes) state.modes.previewMode = mode;
+      lastTime = 0;
+      if (!frozen) attachListenersForMode(mode);
+      renderFrame();
+      startLoop();
+    },
+    destroy() {
+      destroyed = true;
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      cleanupModeListeners();
+      if (activeControllers.get(canvas) === controller) activeControllers.delete(canvas);
+    },
+  };
+  activeControllers.set(canvas, controller);
+  return controller;
 }

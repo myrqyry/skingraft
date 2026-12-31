@@ -100,3 +100,77 @@ export function generateHitsounds(state) {
 
   return files;
 }
+
+let audioCtx = null;
+let cachedKey = "";
+const decodedBuffers = new Map();
+let decodingPromise = null;
+
+function getAudioContext() {
+  if (typeof window === "undefined") return null;
+  const Ctor = window.AudioContext || window.webkitAudioContext;
+  if (!Ctor) return null;
+  if (!audioCtx) {
+    try {
+      audioCtx = new Ctor();
+    } catch {
+      return null;
+    }
+  }
+  return audioCtx;
+}
+
+async function ensureHitsoundsDecoded(state) {
+  const ctx = getAudioContext();
+  if (!ctx) return null;
+  const key = `${state.audio.preset}:${state.audio.volume}:${state.meta.silentSliderSlides}`;
+  if (cachedKey === key && decodedBuffers.size > 0) return ctx;
+  if (decodingPromise && cachedKey === key) {
+    await decodingPromise;
+    return ctx;
+  }
+  cachedKey = key;
+  decodedBuffers.clear();
+  const wavMap = generateHitsounds(state);
+  const targets = [
+    "normal-hitnormal.wav",
+    "normal-hitclap.wav",
+    "normal-hitfinish.wav",
+    "normal-hitwhistle.wav",
+    "drum-hitnormal.wav",
+    "drum-hitclap.wav",
+    "drum-hitfinish.wav",
+    "soft-hitclap.wav",
+  ];
+  decodingPromise = Promise.all(
+    targets.map(async (name) => {
+      const bytes = wavMap.get(name);
+      if (!bytes) return;
+      try {
+        const bufCopy = bytes.slice().buffer;
+        const decoded = await ctx.decodeAudioData(bufCopy);
+        decodedBuffers.set(name, decoded);
+      } catch { /* graceful no-op in headless/unsupported contexts */ }
+    }),
+  );
+  await decodingPromise;
+  decodingPromise = null;
+  return ctx;
+}
+
+export async function playHitsound(name, state) {
+  const ctx = await ensureHitsoundsDecoded(state);
+  if (!ctx) return;
+  try {
+    if (ctx.state === "suspended") await ctx.resume();
+    const buf = decodedBuffers.get(name);
+    if (!buf) return;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const gain = ctx.createGain();
+    gain.gain.value = Math.max(0, Math.min(1, state.audio.volume));
+    src.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(0);
+  } catch { /* graceful no-op */ }
+}

@@ -69,6 +69,17 @@ export const DEFAULT_STATE = {
     preset: "clean_click", // clean_click | soft_thock | crisp_synth
     volume: 0.8,
   },
+  modes: {
+    includeTaiko: false,
+    includeCatch: false,
+    includeMania: false,
+    taikoDon: "#ff66aa",
+    taikoKat: "#58c4ff",
+    maniaKeys: 4,             // 4 | 7
+    maniaStyle: "bars",       // bars | circles | arrows
+    catchHyperDash: "#ff4466",
+    previewMode: "osu",       // osu | taiko | catch | mania
+  },
   imports: [],              // imported skins: [{ id, name, author, files, ini, provenance }]
   sources: new Map(),       // filename -> import id (absent = procedural generated / excluded)
   iniOverrides: new Map(),  // "Section::Key" -> { section, key, value, importId }

@@ -7,6 +7,9 @@ const IMAGE_CATEGORIES = [
   ["Cursor & Followpoints", /^(cursor|followpoint)/],
   ["Sliders", /^(slider|reversearrow)/],
   ["Score & Ranking", /^(score|combo|ranking)/],
+  ["osu!taiko", /^(taiko-|taikohitcircle|taikobigcircle|pippidon)/],
+  ["osu!catch", /^(fruit-|catcher-)/],
+  ["osu!mania", /^(mania-|lightingn|lightingl)/],
   ["Judgements & HUD", /^(hit[0-9]|scorebar|spinner|inputoverlay|play-|section-|masking-|arrow-|mode-|menu|welcome|volume|warning)/],
 ];
 
