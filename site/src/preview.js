@@ -35,6 +35,8 @@ export function startPreview(canvas, getState, getCanvases) {
     combo: 0,
     lastJudge: "",
     judgeTimer: 0,
+    kiaiTimer: 0,
+    failTimer: 0,
     hitX: 280,
     trackY: 360,
   };
@@ -380,6 +382,28 @@ export function startPreview(canvas, getState, getCanvases) {
     if (hbg) ctx.drawImage(hbg, 18, 14, 340, 48);
     if (hcol) ctx.drawImage(hcol, 24, 19, 250, 15);
 
+    // Pippidon mascot above the Taiko track (cleanly hidden when includePippidon is off)
+    if (tCfg.includePippidon !== false) {
+      const pipKey = taiko.failTimer > 0
+        ? "pippidonfail0"
+        : (taiko.kiaiTimer > 0 || taiko.flashFinisher > 0.15)
+          ? "pippidonkiai0"
+          : taiko.combo >= 4
+            ? "pippidonclear0"
+            : "pippidonidle0";
+      const pipSpr = sprites.get(pipKey) || sprites.get("pippidonidle0");
+      if (pipSpr) {
+        const pScale = Math.max(0.7, Math.min(1.35, Number(tCfg.pippidonScale ?? 1.0)));
+        const drawSize = Math.round(142 * pScale);
+        const bounceSpeed = pipKey === "pippidonkiai0" ? 0.24 : pipKey === "pippidonfail0" ? 0.05 : 0.12;
+        const bounceAmp = pipKey === "pippidonkiai0" ? 14 : pipKey === "pippidonfail0" ? 2 : 7;
+        const bounceY = Math.abs(Math.sin(t * bounceSpeed)) * bounceAmp;
+        const px = 148 - drawSize / 2;
+        const py = trackY - trackH / 2 - drawSize + 20 - bounceY;
+        ctx.drawImage(pipSpr, px, py, drawSize, drawSize);
+      }
+    }
+
     // Track lane (use generated taiko-bar-right when available)
     const barRight = sprites.get("taiko-bar-right");
     if (barRight) {
@@ -600,17 +624,21 @@ export function startPreview(canvas, getState, getCanvases) {
       }
     }
 
-    // Draw catcher
+    // Draw catcher (keep 320x320 aspect ratio & align plate center at y=105 with railY)
     const catcherKey = catchSt.failTimer > 0
       ? "fruit-catcher-fail"
-      : catchSt.kiaiTimer > 0
+      : (catchSt.kiaiTimer > 0 || catchSt.shiftHeld)
         ? "fruit-catcher-kiai"
         : "fruit-catcher-idle";
 
     const cspr = sprites.get(catcherKey);
     if (cspr) {
-      const drawW = Math.max(96, Math.round(catcherW * 1.28));
-      ctx.drawImage(cspr, catchSt.catcherX - drawW / 2, railY - 46, drawW, 128);
+      const cScale = Math.max(0.7, Math.min(1.35, Number(cCfg.catcherScale ?? 1.0)));
+      const drawScale = 0.52 * (0.85 + 0.15 * cScale);
+      const drawW = Math.round(320 * drawScale);
+      const drawH = Math.round(320 * drawScale);
+      const plateOffsetY = Math.round(105 * drawScale);
+      ctx.drawImage(cspr, catchSt.catcherX - drawW / 2, railY - plateOffsetY, drawW, drawH);
     } else {
       ctx.fillStyle = catchSt.shiftHeld ? rgbStr(hdRgb, 0.95) : rgbStr(catcherRgb, 0.95);
       ctx.beginPath();
@@ -843,12 +871,21 @@ export function startPreview(canvas, getState, getCanvases) {
 
       for (const n of taiko.notes) {
         n.x -= 6.5 * step;
+        if (!n.hit && !n.missed && n.x < taiko.hitX - 88) {
+          n.missed = true;
+          taiko.combo = 0;
+          taiko.failTimer = 24;
+          taiko.lastJudge = "X";
+          taiko.judgeTimer = 20;
+        }
       }
       taiko.notes = taiko.notes.filter((n) => n.x > -80 && !n.hit);
 
       if (taiko.judgeTimer > 0) {
         taiko.judgeTimer = Math.max(0, taiko.judgeTimer - step);
       }
+      if (taiko.kiaiTimer > 0) taiko.kiaiTimer = Math.max(0, taiko.kiaiTimer - step);
+      if (taiko.failTimer > 0) taiko.failTimer = Math.max(0, taiko.failTimer - step);
       return;
     }
 

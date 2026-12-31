@@ -363,6 +363,12 @@ function renderTabControls() {
           colorRow("Drum Outer Color", t.drumOuterColor, (v) => { t.drumOuterColor = v; }, "taiko.drumOuterColor"),
           colorRow("Rail Color", t.railColor, (v) => { t.railColor = v; }, "taiko.railColor"),
         ]),
+        group("Pippidon Mascot", [
+          checkRow("Include Pippidon mascot", t.includePippidon !== false, (v) => { t.includePippidon = v; }, "taiko.includePippidon"),
+          colorRow("Body Color", t.pippidonBodyColor, (v) => { t.pippidonBodyColor = v; }, "taiko.pippidonBodyColor"),
+          colorRow("Accent Color", t.pippidonAccentColor, (v) => { t.pippidonAccentColor = v; }, "taiko.pippidonAccentColor"),
+          modeRange("Pippidon Scale", t.pippidonScale, 0.7, 1.35, 0.05, (v) => { t.pippidonScale = v; }, "taiko.pippidonScale"),
+        ]),
       );
     } else if (activeTab === "catch") {
       const c = state.modes.catch;
@@ -384,6 +390,9 @@ function renderTabControls() {
           modeRange("HyperDash Glow", c.hyperDashGlow, 0, 1, 0.05, (v) => { c.hyperDashGlow = v; }, "catch.hyperDashGlow"),
           colorRow("Catcher Color", c.catcherColor, (v) => { c.catcherColor = v; }, "catch.catcherColor"),
           modeRange("Catcher Width (px)", c.catcherWidth, 140, 300, 4, (v) => { c.catcherWidth = v; }, "catch.catcherWidth"),
+          colorRow("Catcher Body Color", c.catcherBodyColor, (v) => { c.catcherBodyColor = v; }, "catch.catcherBodyColor"),
+          colorRow("Catcher Accent Color", c.catcherAccentColor, (v) => { c.catcherAccentColor = v; }, "catch.catcherAccentColor"),
+          modeRange("Catcher Scale", c.catcherScale, 0.7, 1.35, 0.05, (v) => { c.catcherScale = v; }, "catch.catcherScale"),
           colorRow("Rail Color", c.railColor, (v) => { c.railColor = v; }, "catch.railColor"),
         ]),
       );

@@ -91,6 +91,10 @@ export const DEFAULT_STATE = {
       drumInnerColor: "#ff66aa",
       drumOuterColor: "#58c4ff",
       railColor: "#ff66aa",
+      includePippidon: true,
+      pippidonBodyColor: "#ff66aa",
+      pippidonAccentColor: "#58c4ff",
+      pippidonScale: 1.0,
     },
     catch: {
       enabled: false,
@@ -105,6 +109,9 @@ export const DEFAULT_STATE = {
       hyperDashGlow: 0.6,
       catcherColor: "#58c4ff",
       catcherWidth: 248,
+      catcherBodyColor: "#1e263b",
+      catcherAccentColor: "#ff66aa",
+      catcherScale: 1.0,
       railColor: "#ff4466",
     },
     mania: {
@@ -138,9 +145,16 @@ export function syncModeCompat(modes) {
   modes.includeTaiko = Boolean(modes.taiko.enabled);
   modes.taikoDon = modes.taiko.donColor;
   modes.taikoKat = modes.taiko.katColor;
+  if (modes.taiko.includePippidon === undefined) modes.taiko.includePippidon = true;
+  if (!modes.taiko.pippidonBodyColor) modes.taiko.pippidonBodyColor = modes.taiko.donColor || "#ff66aa";
+  if (!modes.taiko.pippidonAccentColor) modes.taiko.pippidonAccentColor = modes.taiko.katColor || "#58c4ff";
+  if (modes.taiko.pippidonScale === undefined) modes.taiko.pippidonScale = 1.0;
 
   modes.includeCatch = Boolean(modes.catch.enabled);
   modes.catchHyperDash = modes.catch.hyperDashColor;
+  if (!modes.catch.catcherBodyColor) modes.catch.catcherBodyColor = "#1e263b";
+  if (!modes.catch.catcherAccentColor) modes.catch.catcherAccentColor = "#ff66aa";
+  if (modes.catch.catcherScale === undefined) modes.catch.catcherScale = 1.0;
 
   modes.includeMania = Boolean(modes.mania.enabled);
   modes.maniaKeys = Number(modes.mania.keys) === 7 ? 7 : 4;
