@@ -17,6 +17,34 @@ function canvasToPngBytes(canvas) {
   return out;
 }
 
+let toBlobStalled = false;
+
+async function canvasToPngBytesAsync(canvas) {
+  if (!toBlobStalled && typeof canvas.toBlob === "function") {
+    try {
+      const blob = await new Promise((resolve) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          toBlobStalled = true;
+          resolve(null);
+        }, 250);
+        canvas.toBlob((b) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(b);
+        }, "image/png");
+      });
+      if (blob) return new Uint8Array(await blob.arrayBuffer());
+    } catch {
+      toBlobStalled = true;
+    }
+  }
+  return canvasToPngBytes(canvas);
+}
+
 function downsampleHalf(srcCanvas) {
   const w = Math.max(1, Math.round(srcCanvas.width / 2));
   const h = Math.max(1, Math.round(srcCanvas.height / 2));
@@ -119,253 +147,333 @@ function drawDigitGlyph(ctx, w, h, ch, sizePx, weight, family, outline, shadow) 
   ctx.restore();
 }
 
-export async function generateAllSprites(state) {
-  const canvases = new Map(); // baseName (without .png/@2x.png) -> 2x Canvas
+const ALL_SPRITE_GROUPS = ["circles", "fonts", "cursor", "hud", "judgements", "modes"];
+
+function computeFontFamily(state) {
+  return state.fonts.customFontName ? `"${state.fonts.customFontName}", ${state.fonts.family}` : state.fonts.family;
+}
+
+function computeModesKey(state) {
+  const m = state.modes || {};
+  return JSON.stringify([
+    Boolean(m.includeTaiko),
+    Boolean(m.includeCatch),
+    Boolean(m.includeMania),
+    m.taikoDon || "",
+    m.taikoKat || "",
+    m.catchHyperDash || "",
+    Number(m.maniaKeys) === 7 ? 7 : 4,
+    m.maniaStyle || "bars",
+  ]);
+}
+
+export function resolveDirtyGroups(dirtyGroups, state, cache = null) {
+  if (dirtyGroups === "all" || !cache || !(cache.groups instanceof Map)) {
+    return new Set(ALL_SPRITE_GROUPS);
+  }
+  const input = typeof dirtyGroups === "string" ? [dirtyGroups] : dirtyGroups;
+  const dirty = new Set();
+  for (const g of input || []) {
+    if (g === "all") return new Set(ALL_SPRITE_GROUPS);
+    if (ALL_SPRITE_GROUPS.includes(g)) dirty.add(g);
+  }
+
+  const fontFamily = computeFontFamily(state);
+  const modesKey = computeModesKey(state);
+  if (cache.lastFadeMode !== state.circle.fadeMode) {
+    dirty.add("circles");
+    dirty.add("fonts");
+    dirty.add("modes");
+  }
+  if (cache.lastModesKey !== modesKey) {
+    dirty.add("modes");
+  }
+  if (cache.lastFontFamily !== fontFamily) {
+    dirty.add("fonts");
+    dirty.add("hud");
+    dirty.add("judgements");
+  }
+  if (dirty.has("circles")) {
+    dirty.add("modes");
+    if (state.circle.fadeMode !== "standard") dirty.add("fonts");
+  }
+  if (dirty.has("hud")) {
+    dirty.add("judgements");
+    dirty.add("modes");
+  }
+  return dirty;
+}
+
+export async function generateSpriteCanvases(state, { dirtyGroups = "all", cache = null } = {}) {
   const isInstafade = state.circle.fadeMode === "instafade";
   const isTriple = state.circle.fadeMode === "triplestack";
-  const fontFamily = state.fonts.customFontName ? `"${state.fonts.customFontName}", ${state.fonts.family}` : state.fonts.family;
+  const fontFamily = computeFontFamily(state);
+  const modesKey = computeModesKey(state);
+  const dirty = resolveDirtyGroups(dirtyGroups, state, cache);
+  const groups = cache?.groups instanceof Map ? cache.groups : new Map();
 
-  // 1. Hitcircle + Overlay + Approach
-  const [hc, hcCtx] = makeCanvas(256, 256);
-  const [hco, hcoCtx] = makeCanvas(256, 256);
-  if (!isInstafade) {
-    drawCircleBase(hcCtx, 256, state, [255, 255, 255]);
-    drawCircleOverlay(hcoCtx, 256, state);
+  // 1. circles: Hitcircle + Overlay + Approach + blank sliderendcircle
+  if (dirty.has("circles") || !groups.has("circles")) {
+    const g = new Map();
+    const [hc, hcCtx] = makeCanvas(256, 256);
+    const [hco, hcoCtx] = makeCanvas(256, 256);
+    if (!isInstafade) {
+      drawCircleBase(hcCtx, 256, state, [255, 255, 255]);
+      drawCircleOverlay(hcoCtx, 256, state);
+    }
+    g.set("hitcircle", hc);
+    g.set("hitcircleoverlay", hco);
+
+    const [ac, acCtx] = makeCanvas(256, 256);
+    acCtx.strokeStyle = "#ffffff";
+    acCtx.lineWidth = state.circle.approachWidth;
+    acCtx.beginPath();
+    acCtx.arc(128, 128, 118, 0, Math.PI * 2);
+    acCtx.stroke();
+    g.set("approachcircle", ac);
+
+    // Blank sliderendcircle (standard competitive skin convention)
+    const [blankEnd] = makeCanvas(2, 2);
+    g.set("sliderendcircle", blankEnd);
+    g.set("sliderendcircleoverlay", blankEnd);
+    groups.set("circles", g);
   }
-  canvases.set("hitcircle", hc);
-  canvases.set("hitcircleoverlay", hco);
 
-  const [ac, acCtx] = makeCanvas(256, 256);
-  acCtx.strokeStyle = "#ffffff";
-  acCtx.lineWidth = state.circle.approachWidth;
-  acCtx.beginPath();
-  acCtx.arc(128, 128, 118, 0, Math.PI * 2);
-  acCtx.stroke();
-  canvases.set("approachcircle", ac);
+  // 2. fonts: Default numbers (with Instafade / Triple-Stack baking) + Score / Combo / Lazer PP
+  if (dirty.has("fonts") || !groups.has("fonts")) {
+    const g = new Map();
+    const bakeSize = (isInstafade || isTriple) ? Math.round(state.circle.diameter2x * 1.25) : 128;
+    const comboRgb = hexToRgbTuple(state.colors.combos[0], state.colors);
 
-  // Blank sliderendcircle (standard competitive skin convention)
-  const [blankEnd] = makeCanvas(2, 2);
-  canvases.set("sliderendcircle", blankEnd);
-  canvases.set("sliderendcircleoverlay", blankEnd);
+    for (let d = 0; d <= 9; d++) {
+      const w = (isInstafade || isTriple) ? bakeSize : 96;
+      const h = (isInstafade || isTriple) ? bakeSize : 128;
+      const [dc, dCtx] = makeCanvas(w, h);
 
-  // 2. Default numbers (and Instafade / Triple-Stack baking)
-  const bakeSize = (isInstafade || isTriple) ? Math.round(state.circle.diameter2x * 1.25) : 128;
-  const comboRgb = hexToRgbTuple(state.colors.combos[0], state.colors);
+      if ((isInstafade || isTriple) && d === 0) {
+        // Blank default-0 with identical dimensions prevents double-circle artifacts
+        g.set(`default-${d}`, dc);
+        continue;
+      }
 
-  for (let d = 0; d <= 9; d++) {
-    const w = (isInstafade || isTriple) ? bakeSize : 96;
-    const h = (isInstafade || isTriple) ? bakeSize : 128;
-    const [dc, dCtx] = makeCanvas(w, h);
+      if (isInstafade || isTriple) {
+        const scaled = { ...state, circle: { ...state.circle, diameter2x: Math.round(state.circle.diameter2x * (256 / 236)) } };
+        drawCircleBase(dCtx, w, scaled, comboRgb);
+        if (!state.circle.overlayAboveNumber) drawCircleOverlay(dCtx, w, scaled);
+      }
 
-    if ((isInstafade || isTriple) && d === 0) {
-      // Blank default-0 with identical dimensions prevents double-circle artifacts
-      canvases.set(`default-${d}`, dc);
-      continue;
+      if (state.fonts.defaultStyle === "dots") {
+        dCtx.fillStyle = "#ffffff";
+        dCtx.beginPath();
+        dCtx.arc(w / 2, h / 2, 11, 0, Math.PI * 2);
+        dCtx.fill();
+      } else if (state.fonts.defaultStyle === "numbers") {
+        drawDigitGlyph(dCtx, w, h, String(d), state.fonts.defaultSize, state.fonts.defaultWeight, fontFamily, state.fonts.defaultOutline, state.fonts.defaultShadow);
+      }
+
+      if ((isInstafade || isTriple) && state.circle.overlayAboveNumber) {
+        const scaled = { ...state, circle: { ...state.circle, diameter2x: Math.round(state.circle.diameter2x * (256 / 236)) } };
+        drawCircleOverlay(dCtx, w, scaled);
+      }
+
+      g.set(`default-${d}`, dc);
     }
 
-    if (isInstafade || isTriple) {
-      const scaled = { ...state, circle: { ...state.circle, diameter2x: Math.round(state.circle.diameter2x * (256 / 236)) } };
-      drawCircleBase(dCtx, w, scaled, comboRgb);
-      if (!state.circle.overlayAboveNumber) drawCircleOverlay(dCtx, w, scaled);
+    const scoreChars = [
+      ["0", "0"], ["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"],
+      ["5", "5"], ["6", "6"], ["7", "7"], ["8", "8"], ["9", "9"],
+      ["dot", "."], ["comma", ","], ["percent", "%"], ["x", "x"],
+    ];
+    for (const [key, ch] of scoreChars) {
+      const [sc, sCtx] = makeCanvas(64, 88);
+      drawDigitGlyph(sCtx, 64, 88, ch, state.fonts.scoreSize, 700, fontFamily, 4, 4);
+      g.set(`score-${key}`, sc);
+    }
+    if (state.meta.includeLazerSprites) {
+      const [pp, ppCtx] = makeCanvas(96, 88);
+      drawDigitGlyph(ppCtx, 96, 88, "pp", Math.round(state.fonts.scoreSize * 0.72), 700, fontFamily, 4, 4);
+      g.set("score-pp", pp);
+    }
+    groups.set("fonts", g);
+  }
+
+  // 3. cursor: Cursor, trail, cursormiddle, followpoints
+  if (dirty.has("cursor") || !groups.has("cursor")) {
+    const g = new Map();
+    const cs = state.cursor.size2x;
+    const [cur, curCtx] = makeCanvas(cs, cs);
+    const cc = cs / 2;
+    const glow = curCtx.createRadialGradient(cc, cc, state.cursor.coreRadius * 0.5, cc, cc, cc - 4);
+    glow.addColorStop(0, state.cursor.color);
+    glow.addColorStop(1, "rgba(0,0,0,0)");
+    curCtx.fillStyle = glow;
+    curCtx.beginPath();
+    curCtx.arc(cc, cc, cc - 4, 0, Math.PI * 2);
+    curCtx.fill();
+
+    curCtx.strokeStyle = state.cursor.color;
+    curCtx.lineWidth = state.cursor.ringWidth;
+    curCtx.beginPath();
+    curCtx.arc(cc, cc, cc * 0.52, 0, Math.PI * 2);
+    curCtx.stroke();
+
+    curCtx.fillStyle = state.cursor.coreColor;
+    curCtx.beginPath();
+    curCtx.arc(cc, cc, state.cursor.coreRadius, 0, Math.PI * 2);
+    curCtx.fill();
+    g.set("cursor", cur);
+
+    const ts = state.cursor.trailSize2x;
+    const [tr, trCtx] = makeCanvas(ts, ts);
+    const tg = trCtx.createRadialGradient(ts / 2, ts / 2, 1, ts / 2, ts / 2, ts / 2);
+    tg.addColorStop(0, state.cursor.color);
+    tg.addColorStop(1, "rgba(0,0,0,0)");
+    trCtx.fillStyle = tg;
+    trCtx.beginPath();
+    trCtx.arc(ts / 2, ts / 2, ts / 2, 0, Math.PI * 2);
+    trCtx.fill();
+    g.set("cursortrail", tr);
+
+    if (state.cursor.trailMode === "long_additive") {
+      const [cm, cmCtx] = makeCanvas(cs, cs);
+      cmCtx.fillStyle = state.cursor.coreColor;
+      cmCtx.beginPath();
+      cmCtx.arc(cc, cc, Math.max(4, state.cursor.coreRadius * 0.55), 0, Math.PI * 2);
+      cmCtx.fill();
+      g.set("cursormiddle", cm);
     }
 
-    if (state.fonts.defaultStyle === "dots") {
-      dCtx.fillStyle = "#ffffff";
-      dCtx.beginPath();
-      dCtx.arc(w / 2, h / 2, 11, 0, Math.PI * 2);
-      dCtx.fill();
-    } else if (state.fonts.defaultStyle === "numbers") {
-      drawDigitGlyph(dCtx, w, h, String(d), state.fonts.defaultSize, state.fonts.defaultWeight, fontFamily, state.fonts.defaultOutline, state.fonts.defaultShadow);
+    for (let i = 0; i < state.cursor.followpointFrames; i++) {
+      const [fp, fpCtx] = makeCanvas(160, 24);
+      const alpha = 0.25 + 0.65 * Math.sin((i / Math.max(1, state.cursor.followpointFrames - 1)) * Math.PI);
+      const fg = fpCtx.createLinearGradient(0, 12, 160, 12);
+      fg.addColorStop(0, "rgba(255,255,255,0)");
+      fg.addColorStop(0.5, state.cursor.followpointColor);
+      fg.addColorStop(1, "rgba(255,255,255,0)");
+      fpCtx.globalAlpha = alpha;
+      fpCtx.fillStyle = fg;
+      fpCtx.fillRect(10, 9, 140, 6);
+      g.set(`followpoint-${i}`, fp);
     }
-
-    if ((isInstafade || isTriple) && state.circle.overlayAboveNumber) {
-      const scaled = { ...state, circle: { ...state.circle, diameter2x: Math.round(state.circle.diameter2x * (256 / 236)) } };
-      drawCircleOverlay(dCtx, w, scaled);
-    }
-
-    canvases.set(`default-${d}`, dc);
+    groups.set("cursor", g);
   }
 
-  // 3. Score / Combo / Lazer PP numbers
-  const scoreChars = [
-    ["0", "0"], ["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"],
-    ["5", "5"], ["6", "6"], ["7", "7"], ["8", "8"], ["9", "9"],
-    ["dot", "."], ["comma", ","], ["percent", "%"], ["x", "x"],
-  ];
-  for (const [key, ch] of scoreChars) {
-    const [sc, sCtx] = makeCanvas(64, 88);
-    drawDigitGlyph(sCtx, 64, 88, ch, state.fonts.scoreSize, 700, fontFamily, 4, 4);
-    canvases.set(`score-${key}`, sc);
-  }
-  if (state.meta.includeLazerSprites) {
-    const [pp, ppCtx] = makeCanvas(96, 88);
-    drawDigitGlyph(ppCtx, 96, 88, "pp", Math.round(state.fonts.scoreSize * 0.72), 700, fontFamily, 4, 4);
-    canvases.set("score-pp", pp);
-  }
+  // 4. hud: Slider elements + Healthbar (scorebar-bg + scorebar-colour + scorebar-marker)
+  if (dirty.has("hud") || !groups.has("hud")) {
+    const g = new Map();
+    const [sb, sbCtx] = makeCanvas(128, 128);
+    sbCtx.strokeStyle = "#ffffff";
+    sbCtx.lineWidth = 8;
+    sbCtx.beginPath();
+    sbCtx.arc(64, 64, 52, 0, Math.PI * 2);
+    sbCtx.stroke();
+    g.set("sliderb0", sb);
 
-  // 4. Cursor, trail, cursormiddle, followpoints
-  const cs = state.cursor.size2x;
-  const [cur, curCtx] = makeCanvas(cs, cs);
-  const cc = cs / 2;
-  const glow = curCtx.createRadialGradient(cc, cc, state.cursor.coreRadius * 0.5, cc, cc, cc - 4);
-  glow.addColorStop(0, state.cursor.color);
-  glow.addColorStop(1, "rgba(0,0,0,0)");
-  curCtx.fillStyle = glow;
-  curCtx.beginPath();
-  curCtx.arc(cc, cc, cc - 4, 0, Math.PI * 2);
-  curCtx.fill();
+    const [sfc, sfcCtx] = makeCanvas(256, 256);
+    sfcCtx.strokeStyle = `rgba(255,255,255,${state.hud.sliderFollowOpacity})`;
+    sfcCtx.lineWidth = 6;
+    sfcCtx.beginPath();
+    sfcCtx.arc(128, 128, 118, 0, Math.PI * 2);
+    sfcCtx.stroke();
+    g.set("sliderfollowcircle", sfc);
 
-  curCtx.strokeStyle = state.cursor.color;
-  curCtx.lineWidth = state.cursor.ringWidth;
-  curCtx.beginPath();
-  curCtx.arc(cc, cc, cc * 0.52, 0, Math.PI * 2);
-  curCtx.stroke();
+    const [ssp, sspCtx] = makeCanvas(32, 32);
+    sspCtx.fillStyle = "#ffffff";
+    sspCtx.beginPath();
+    sspCtx.arc(16, 16, 6, 0, Math.PI * 2);
+    sspCtx.fill();
+    g.set("sliderscorepoint", ssp);
 
-  curCtx.fillStyle = state.cursor.coreColor;
-  curCtx.beginPath();
-  curCtx.arc(cc, cc, state.cursor.coreRadius, 0, Math.PI * 2);
-  curCtx.fill();
-  canvases.set("cursor", cur);
+    const [ra, raCtx] = makeCanvas(256, 256);
+    raCtx.strokeStyle = "#ffffff";
+    raCtx.lineWidth = 14;
+    raCtx.lineCap = "round";
+    raCtx.lineJoin = "round";
+    raCtx.beginPath();
+    raCtx.moveTo(110, 88);
+    raCtx.lineTo(154, 128);
+    raCtx.lineTo(110, 168);
+    raCtx.stroke();
+    g.set("reversearrow", ra);
 
-  const ts = state.cursor.trailSize2x;
-  const [tr, trCtx] = makeCanvas(ts, ts);
-  const tg = trCtx.createRadialGradient(ts / 2, ts / 2, 1, ts / 2, ts / 2, ts / 2);
-  tg.addColorStop(0, state.cursor.color);
-  tg.addColorStop(1, "rgba(0,0,0,0)");
-  trCtx.fillStyle = tg;
-  trCtx.beginPath();
-  trCtx.arc(ts / 2, ts / 2, ts / 2, 0, Math.PI * 2);
-  trCtx.fill();
-  canvases.set("cursortrail", tr);
-
-  if (state.cursor.trailMode === "long_additive") {
-    const [cm, cmCtx] = makeCanvas(cs, cs);
-    cmCtx.fillStyle = state.cursor.coreColor;
-    cmCtx.beginPath();
-    cmCtx.arc(cc, cc, Math.max(4, state.cursor.coreRadius * 0.55), 0, Math.PI * 2);
-    cmCtx.fill();
-    canvases.set("cursormiddle", cm);
-  }
-
-  for (let i = 0; i < state.cursor.followpointFrames; i++) {
-    const [fp, fpCtx] = makeCanvas(160, 24);
-    const alpha = 0.25 + 0.65 * Math.sin((i / Math.max(1, state.cursor.followpointFrames - 1)) * Math.PI);
-    const fg = fpCtx.createLinearGradient(0, 12, 160, 12);
-    fg.addColorStop(0, "rgba(255,255,255,0)");
-    fg.addColorStop(0.5, state.cursor.followpointColor);
-    fg.addColorStop(1, "rgba(255,255,255,0)");
-    fpCtx.globalAlpha = alpha;
-    fpCtx.fillStyle = fg;
-    fpCtx.fillRect(10, 9, 140, 6);
-    canvases.set(`followpoint-${i}`, fp);
-  }
-
-  // 5. Slider ball, follow circle, score point, reverse arrow
-  const [sb, sbCtx] = makeCanvas(128, 128);
-  sbCtx.strokeStyle = "#ffffff";
-  sbCtx.lineWidth = 8;
-  sbCtx.beginPath();
-  sbCtx.arc(64, 64, 52, 0, Math.PI * 2);
-  sbCtx.stroke();
-  canvases.set("sliderb0", sb);
-
-  const [sfc, sfcCtx] = makeCanvas(256, 256);
-  sfcCtx.strokeStyle = `rgba(255,255,255,${state.hud.sliderFollowOpacity})`;
-  sfcCtx.lineWidth = 6;
-  sfcCtx.beginPath();
-  sfcCtx.arc(128, 128, 118, 0, Math.PI * 2);
-  sfcCtx.stroke();
-  canvases.set("sliderfollowcircle", sfc);
-
-  const [ssp, sspCtx] = makeCanvas(32, 32);
-  sspCtx.fillStyle = "#ffffff";
-  sspCtx.beginPath();
-  sspCtx.arc(16, 16, 6, 0, Math.PI * 2);
-  sspCtx.fill();
-  canvases.set("sliderscorepoint", ssp);
-
-  const [ra, raCtx] = makeCanvas(256, 256);
-  raCtx.strokeStyle = "#ffffff";
-  raCtx.lineWidth = 14;
-  raCtx.lineCap = "round";
-  raCtx.lineJoin = "round";
-  raCtx.beginPath();
-  raCtx.moveTo(110, 88);
-  raCtx.lineTo(154, 128);
-  raCtx.lineTo(110, 168);
-  raCtx.stroke();
-  canvases.set("reversearrow", ra);
-
-  // 6. Healthbar (scorebar-bg + scorebar-colour + scorebar-marker)
-  const bgW = state.hud.widescreenFrame ? 2732 : 840;
-  const bgH = state.hud.widescreenFrame ? 1536 : 120;
-  const [hbg, hbgCtx] = makeCanvas(bgW, bgH);
-  hbgCtx.fillStyle = state.hud.bgColor;
-  hbgCtx.beginPath();
-  hbgCtx.roundRect(12, 12, 760, 56, 14);
-  hbgCtx.fill();
-  hbgCtx.strokeStyle = state.hud.accent;
-  hbgCtx.lineWidth = 4;
-  hbgCtx.stroke();
-  hbgCtx.fillStyle = "#ffffff";
-  hbgCtx.font = `700 22px ${fontFamily}`;
-  hbgCtx.fillText(state.hud.username || "Player", 28, 96);
-  if (state.hud.widescreenFrame) {
-    hbgCtx.strokeStyle = "rgba(255,255,255,0.16)";
+    const bgW = state.hud.widescreenFrame ? 2732 : 840;
+    const bgH = state.hud.widescreenFrame ? 1536 : 120;
+    const [hbg, hbgCtx] = makeCanvas(bgW, bgH);
+    hbgCtx.fillStyle = state.hud.bgColor;
+    hbgCtx.beginPath();
+    hbgCtx.roundRect(12, 12, 760, 56, 14);
+    hbgCtx.fill();
+    hbgCtx.strokeStyle = state.hud.accent;
     hbgCtx.lineWidth = 4;
-    hbgCtx.strokeRect(340, 150, 2052, 1236);
-  }
-  canvases.set("scorebar-bg", hbg);
-
-  const [hcol, hcolCtx] = makeCanvas(736, 36);
-  const hgrad = hcolCtx.createLinearGradient(0, 0, 736, 0);
-  hgrad.addColorStop(0, state.hud.accent);
-  hgrad.addColorStop(1, "#58c4ff");
-  hcolCtx.fillStyle = hgrad;
-  hcolCtx.beginPath();
-  hcolCtx.roundRect(0, 0, 736, 36, 10);
-  hcolCtx.fill();
-  canvases.set("scorebar-colour", hcol);
-
-  const [hmk, hmkCtx] = makeCanvas(40, 40);
-  hmkCtx.fillStyle = "#ffffff";
-  hmkCtx.beginPath();
-  hmkCtx.arc(20, 20, 10, 0, Math.PI * 2);
-  hmkCtx.fill();
-  canvases.set("scorebar-marker", hmk);
-
-  // 7. Judgements + osu!lazer sliderendmiss / slidertickmiss
-  const judgements = [
-    ["hit300", state.hud.judgementStyle === "hidden300" ? "" : "300", "#58c4ff"],
-    ["hit100", "100", "#56e39f"],
-    ["hit50", "50", "#ffce6b"],
-    ["hit0", "X", "#ff5268"],
-  ];
-  for (const [name, label, color] of judgements) {
-    const [jc, jCtx] = makeCanvas(160, 96);
-    if (label) {
-      jCtx.font = `800 54px ${fontFamily}`;
-      jCtx.textAlign = "center";
-      jCtx.textBaseline = "middle";
-      jCtx.fillStyle = color;
-      jCtx.fillText(label, 80, 48);
+    hbgCtx.stroke();
+    hbgCtx.fillStyle = "#ffffff";
+    hbgCtx.font = `700 22px ${fontFamily}`;
+    hbgCtx.fillText(state.hud.username || "Player", 28, 96);
+    if (state.hud.widescreenFrame) {
+      hbgCtx.strokeStyle = "rgba(255,255,255,0.16)";
+      hbgCtx.lineWidth = 4;
+      hbgCtx.strokeRect(340, 150, 2052, 1236);
     }
-    canvases.set(name, jc);
+    g.set("scorebar-bg", hbg);
+
+    const [hcol, hcolCtx] = makeCanvas(736, 36);
+    const hgrad = hcolCtx.createLinearGradient(0, 0, 736, 0);
+    hgrad.addColorStop(0, state.hud.accent);
+    hgrad.addColorStop(1, "#58c4ff");
+    hcolCtx.fillStyle = hgrad;
+    hcolCtx.beginPath();
+    hcolCtx.roundRect(0, 0, 736, 36, 10);
+    hcolCtx.fill();
+    g.set("scorebar-colour", hcol);
+
+    const [hmk, hmkCtx] = makeCanvas(40, 40);
+    hmkCtx.fillStyle = "#ffffff";
+    hmkCtx.beginPath();
+    hmkCtx.arc(20, 20, 10, 0, Math.PI * 2);
+    hmkCtx.fill();
+    g.set("scorebar-marker", hmk);
+    groups.set("hud", g);
   }
 
-  if (state.meta.includeLazerSprites) {
-    for (const [name, sym] of [["sliderendmiss", "·"], ["slidertickmiss", "×"]]) {
-      const [lc, lCtx] = makeCanvas(64, 64);
-      lCtx.font = `800 42px ${fontFamily}`;
-      lCtx.textAlign = "center";
-      lCtx.textBaseline = "middle";
-      lCtx.fillStyle = "#ff5268";
-      lCtx.fillText(sym, 32, 32);
-      canvases.set(name, lc);
+  // 5. judgements: hit300/100/50/0 + osu!lazer sliderendmiss / slidertickmiss
+  if (dirty.has("judgements") || !groups.has("judgements")) {
+    const g = new Map();
+    const judgements = [
+      ["hit300", state.hud.judgementStyle === "hidden300" ? "" : "300", "#58c4ff"],
+      ["hit100", "100", "#56e39f"],
+      ["hit50", "50", "#ffce6b"],
+      ["hit0", "X", "#ff5268"],
+    ];
+    for (const [name, label, color] of judgements) {
+      const [jc, jCtx] = makeCanvas(160, 96);
+      if (label) {
+        jCtx.font = `800 54px ${fontFamily}`;
+        jCtx.textAlign = "center";
+        jCtx.textBaseline = "middle";
+        jCtx.fillStyle = color;
+        jCtx.fillText(label, 80, 48);
+      }
+      g.set(name, jc);
     }
+
+    if (state.meta.includeLazerSprites) {
+      for (const [name, sym] of [["sliderendmiss", "·"], ["slidertickmiss", "×"]]) {
+        const [lc, lCtx] = makeCanvas(64, 64);
+        lCtx.font = `800 42px ${fontFamily}`;
+        lCtx.textAlign = "center";
+        lCtx.textBaseline = "middle";
+        lCtx.fillStyle = "#ff5268";
+        lCtx.fillText(sym, 32, 32);
+        g.set(name, lc);
+      }
+    }
+    groups.set("judgements", g);
   }
 
-  // 8. Gated multi-mode procedural generators (DNA graft from Standard)
+  // 6. modes: Gated multi-mode procedural generators (DNA graft from Standard)
+  if (dirty.has("modes") || !groups.has("modes")) {
+    const g = new Map();
+    const canvases = g; // reuse exact generation body below
   const modes = state.modes || {};
   const isSnapContrast = state.circle.fadeMode !== "standard";
   const applySnapRimCircle = (ctx, size) => {
@@ -505,13 +613,14 @@ export async function generateAllSprites(state) {
       canvases.set(name, cc);
     };
     drawCatcher("fruit-catcher-idle", state.colors.combos[0] || "#58c4ff", 0.35);
-    drawCatcher("fruit-catcher-kiai", state.hud.accent || "#ff66aa", 0.55);
+    drawCatcher("fruit-catcher-kiai", modes.catchHyperDash || state.hud.accent || "#ff4466", 0.6);
     drawCatcher("fruit-catcher-fail", "#ff5268", 0.4);
   }
 
   // 8c. osu!mania
   if (modes.includeMania) {
     const mStyle = modes.maniaStyle || "bars";
+    const is7K = Number(modes.maniaKeys) === 7;
     const c1 = hexToRgbTuple(state.colors.combos[0] || "#58c4ff", state.colors);
     const c2 = hexToRgbTuple(state.colors.combos[1] || "#ff66aa", state.colors);
     const cS = hexToRgbTuple(state.colors.combos[3] || "#ffce6b", state.colors);
@@ -565,7 +674,7 @@ export async function generateAllSprites(state) {
 
     drawManiaNote("mania-note1", c1);
     drawManiaNote("mania-note2", c2);
-    drawManiaNote("mania-noteS", cS);
+    if (is7K) drawManiaNote("mania-noteS", cS);
 
     const drawHoldBody = (name, rgb) => {
       const [hc, hCtx] = makeCanvas(128, 64);
@@ -579,7 +688,7 @@ export async function generateAllSprites(state) {
     };
     drawHoldBody("mania-note1L", c1);
     drawHoldBody("mania-note2L", c2);
-    drawHoldBody("mania-noteSL", cS);
+    if (is7K) drawHoldBody("mania-noteSL", cS);
 
     const drawManiaKey = (name, rgb, pressed) => {
       const [kc, kCtx] = makeCanvas(128, 200);
@@ -605,8 +714,10 @@ export async function generateAllSprites(state) {
     drawManiaKey("mania-key1D", c1, true);
     drawManiaKey("mania-key2", c2, false);
     drawManiaKey("mania-key2D", c2, true);
-    drawManiaKey("mania-keyS", cS, false);
-    drawManiaKey("mania-keySD", cS, true);
+    if (is7K) {
+      drawManiaKey("mania-keyS", cS, false);
+      drawManiaKey("mania-keySD", cS, true);
+    }
 
     const [msl, mslCtx] = makeCanvas(40, 128);
     mslCtx.fillStyle = state.hud.bgColor || "#141824";
@@ -622,37 +733,64 @@ export async function generateAllSprites(state) {
     msrCtx.fillRect(0, 0, 6, 128);
     canvases.set("mania-stage-right", msr);
   }
+    groups.set("modes", g);
+  }
 
-  // Convert to PNG byte map (@2x + optional SD 1x), honoring imported overrides
-  // ABI Linker fix: when an imported skin provides @2x but not 1x, derive the
-  // 1x by downsampling the imported @2x canvas, not the procedural 2x.
-  const files = new Map();
-  for (const [base, canvas2x] of canvases.entries()) {
-    const name2x = `${base}@2x.png`;
-    const name1x = `${base}.png`;
-    files.set(name2x, resolveImportedBytes(state, name2x) ?? canvasToPngBytes(canvas2x));
-    if (state.meta.includeSD) {
-      if (resolveImportedBytes(state, name1x)) {
-        files.set(name1x, resolveImportedBytes(state, name1x));
-      } else {
-        const src2x = resolveImportedBytes(state, name2x);
-        if (src2x) {
-          const decoded = await imageBytesToCanvas(src2x);
-          if (decoded) files.set(name1x, canvasToPngBytes(downsampleHalf(decoded)));
-          else files.set(name1x, canvasToPngBytes(downsampleHalf(canvas2x)));
-        } else {
-          files.set(name1x, canvasToPngBytes(downsampleHalf(canvas2x)));
-        }
-      }
+  // Merge procedural groups in deterministic order, then apply imported image overrides for preview/sheet
+  const canvases = new Map();
+  for (const groupName of ALL_SPRITE_GROUPS) {
+    const groupMap = groups.get(groupName);
+    if (!groupMap) continue;
+    for (const [base, canvas2x] of groupMap.entries()) {
+      canvases.set(base, canvas2x);
     }
   }
 
-  // Replace preview/sheet canvases with the chosen imported images so the live preview matches the mix
   for (const base of [...canvases.keys()]) {
     const srcBytes = resolveImportedBytes(state, `${base}@2x.png`) ?? resolveImportedBytes(state, `${base}.png`);
     if (!srcBytes) continue;
     const decoded = await imageBytesToCanvas(srcBytes);
     if (decoded) canvases.set(base, decoded);
   }
+
+  const nextCache = {
+    groups,
+    lastFadeMode: state.circle.fadeMode,
+    lastFontFamily: fontFamily,
+    lastModesKey: modesKey,
+    rebuiltGroups: [...dirty],
+  };
+  return { canvases, cache: nextCache };
+}
+
+// Convert canvas map to PNG byte map (@2x + optional SD 1x), honoring imported overrides.
+// ABI Linker rule: when an imported skin provides @2x but not 1x, derive the
+// 1x by downsampling the imported @2x canvas, not the procedural 2x.
+export async function encodeSpritesToPngFiles(canvases, state) {
+  const files = new Map();
+  for (const [base, canvas2x] of canvases.entries()) {
+    const name2x = `${base}@2x.png`;
+    const name1x = `${base}.png`;
+    const imported2x = resolveImportedBytes(state, name2x);
+    files.set(name2x, imported2x ?? await canvasToPngBytesAsync(canvas2x));
+    if (state.meta.includeSD) {
+      const imported1x = resolveImportedBytes(state, name1x);
+      if (imported1x) {
+        files.set(name1x, imported1x);
+      } else if (imported2x) {
+        const decoded = await imageBytesToCanvas(imported2x);
+        const src = decoded ? downsampleHalf(decoded) : downsampleHalf(canvas2x);
+        files.set(name1x, await canvasToPngBytesAsync(src));
+      } else {
+        files.set(name1x, await canvasToPngBytesAsync(downsampleHalf(canvas2x)));
+      }
+    }
+  }
+  return files;
+}
+
+export async function generateAllSprites(state) {
+  const { canvases } = await generateSpriteCanvases(state, { dirtyGroups: "all" });
+  const files = await encodeSpritesToPngFiles(canvases, state);
   return { canvases, files };
 }

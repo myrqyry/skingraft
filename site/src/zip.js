@@ -1,4 +1,4 @@
-// Pure ES module ZIP (STORE write + STORE/DEFLATE read via native DecompressionStream)
+// Pure ES module ZIP (STORE + optional native DEFLATE write; STORE/DEFLATE read)
 const CRC_TABLE = (() => {
   const t = new Uint32Array(256);
   for (let i = 0; i < 256; i++) {
@@ -15,28 +15,27 @@ export function crc32(bytes) {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-export function buildZip(entries) {
+function assembleZip(preparedEntries) {
   const enc = new TextEncoder();
   const localParts = [];
   const centralParts = [];
   let offset = 0;
 
-  for (const { name, data } of entries) {
+  for (const { name, rawSize, payload, crc, method } of preparedEntries) {
     const nameBytes = enc.encode(name);
-    const crc = crc32(data);
-    const size = data.length;
+    const compSize = payload.length;
 
     const lfh = new Uint8Array(30 + nameBytes.length);
     const lv = new DataView(lfh.buffer);
     lv.setUint32(0, 0x04034b50, true);
     lv.setUint16(4, 20, true);
     lv.setUint16(6, 0x0800, true); // UTF-8 flag
-    lv.setUint16(8, 0, true);      // STORE
+    lv.setUint16(8, method, true); // 0 = STORE, 8 = DEFLATE
     lv.setUint16(10, 0, true);
     lv.setUint16(12, 0x5421, true);
     lv.setUint32(14, crc, true);
-    lv.setUint32(18, size, true);
-    lv.setUint32(22, size, true);
+    lv.setUint32(18, compSize, true);
+    lv.setUint32(22, rawSize, true);
     lv.setUint16(26, nameBytes.length, true);
     lv.setUint16(28, 0, true);
     lfh.set(nameBytes, 30);
@@ -47,12 +46,12 @@ export function buildZip(entries) {
     cv.setUint16(4, 20, true);
     cv.setUint16(6, 20, true);
     cv.setUint16(8, 0x0800, true);
-    cv.setUint16(10, 0, true);
+    cv.setUint16(10, method, true);
     cv.setUint16(12, 0, true);
     cv.setUint16(14, 0x5421, true);
     cv.setUint32(16, crc, true);
-    cv.setUint32(20, size, true);
-    cv.setUint32(24, size, true);
+    cv.setUint32(20, compSize, true);
+    cv.setUint32(24, rawSize, true);
     cv.setUint16(28, nameBytes.length, true);
     cv.setUint16(30, 0, true);
     cv.setUint16(32, 0, true);
@@ -62,9 +61,9 @@ export function buildZip(entries) {
     cv.setUint32(42, offset, true);
     cdh.set(nameBytes, 46);
 
-    localParts.push(lfh, data);
+    localParts.push(lfh, payload);
     centralParts.push(cdh);
-    offset += lfh.length + size;
+    offset += lfh.length + compSize;
   }
 
   const cdLen = centralParts.reduce((a, b) => a + b.length, 0);
@@ -73,13 +72,53 @@ export function buildZip(entries) {
   ev.setUint32(0, 0x06054b50, true);
   ev.setUint16(4, 0, true);
   ev.setUint16(6, 0, true);
-  ev.setUint16(8, entries.length, true);
-  ev.setUint16(10, entries.length, true);
+  ev.setUint16(8, preparedEntries.length, true);
+  ev.setUint16(10, preparedEntries.length, true);
   ev.setUint32(12, cdLen, true);
   ev.setUint32(16, offset, true);
   ev.setUint16(20, 0, true);
 
   return new Blob([...localParts, ...centralParts, eocd], { type: "application/octet-stream" });
+}
+
+export function buildZip(entries) {
+  const prepared = entries.map(({ name, data }) => ({
+    name,
+    rawSize: data.length,
+    payload: data,
+    crc: crc32(data),
+    method: 0,
+  }));
+  return assembleZip(prepared);
+}
+
+async function deflateRaw(bytes) {
+  const cs = new CompressionStream("deflate-raw");
+  const stream = new Blob([bytes]).stream().pipeThrough(cs);
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+export async function buildZipCompressed(entries) {
+  const canDeflate = typeof CompressionStream !== "undefined";
+  const prepared = [];
+  for (const { name, data } of entries) {
+    const crc = crc32(data);
+    let payload = data;
+    let method = 0;
+    if (canDeflate && data.length > 0) {
+      try {
+        const deflated = await deflateRaw(data);
+        if (deflated.length < data.length) {
+          payload = deflated;
+          method = 8;
+        }
+      } catch {
+        // Fallback to STORE for this entry if CompressionStream fails
+      }
+    }
+    prepared.push({ name, rawSize: data.length, payload, crc, method });
+  }
+  return assembleZip(prepared);
 }
 
 export async function readZip(arrayBuffer) {

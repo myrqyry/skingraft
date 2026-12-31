@@ -1,14 +1,16 @@
 import { DEFAULT_STATE, cloneState } from "./state.js";
-import { buildZip, readZip } from "./zip.js";
+import { buildZipCompressed, readZip } from "./zip.js";
 import { buildSkinIni, buildSkinInfoJson } from "./ini.js";
 import { generateHitsounds, hitsoundFileNames } from "./wav.js";
-import { generateAllSprites } from "./generators.js";
+import { generateSpriteCanvases, encodeSpritesToPngFiles } from "./generators.js";
 import { startPreview } from "./preview.js";
 import { createImport, applyImportDefaults, removeImport, resolveImportedBytes, buildExportCredits, isMixableAsset, categorizeFile, iniOverrideKey } from "./mixer.js";
 
 let state = cloneState(DEFAULT_STATE);
 let currentSprites = new Map();
-let currentPngFiles = new Map();
+let spriteCache = null;
+let pendingDirtyGroups = new Set();
+let forceAllDirty = true;
 let activeTab = "circles";
 let previewController = null;
 let galleryItems = [];
@@ -19,6 +21,44 @@ let rebuildSeq = 0;
 let sheetDirty = true;
 
 const el = (id) => document.getElementById(id);
+
+function isPlainObject(v) {
+  return v !== null && typeof v === "object" && !Array.isArray(v) && !(v instanceof Map) && !(v instanceof Set);
+}
+
+function deepMergeObject(base, patch) {
+  const out = isPlainObject(base) ? { ...base } : {};
+  if (!isPlainObject(patch)) return out;
+  for (const [k, v] of Object.entries(patch)) {
+    if (k === "imports" || k === "sources" || k === "iniOverrides" || k === "__proto__" || k === "constructor" || k === "prototype") continue;
+    if (Array.isArray(v)) out[k] = structuredClone(v);
+    else if (isPlainObject(v) && isPlainObject(out[k])) out[k] = deepMergeObject(out[k], v);
+    else if (v !== undefined) out[k] = v;
+  }
+  return out;
+}
+
+function syncMetaInputs() {
+  const nameEl = el("metaNameInput");
+  const authorEl = el("metaAuthorInput");
+  if (nameEl && nameEl.value !== state.meta.name) nameEl.value = state.meta.name;
+  if (authorEl && authorEl.value !== state.meta.author) authorEl.value = state.meta.author;
+}
+
+function markDirty(groups = "all") {
+  if (groups === "all") {
+    forceAllDirty = true;
+    pendingDirtyGroups.clear();
+    return;
+  }
+  const list = typeof groups === "string" ? [groups] : groups;
+  for (const g of list) pendingDirtyGroups.add(g);
+}
+
+function refreshIniPreviews() {
+  el("iniPreview").textContent = buildSkinIni(state);
+  el("lazerPreview").textContent = buildSkinInfoJson(state);
+}
 
 function renderSpriteGrid(canvases) {
   const grid = el("spriteGrid");
@@ -39,7 +79,8 @@ function renderSpriteGrid(canvases) {
   sheetDirty = false;
 }
 
-function scheduleRebuild(delayMs = 100) {
+function scheduleRebuild(delayMs = 100, dirtyGroups = "all") {
+  markDirty(dirtyGroups);
   if (rebuildTimer) clearTimeout(rebuildTimer);
   el("statusBadge").textContent = "Updating...";
   rebuildTimer = setTimeout(() => {
@@ -48,29 +89,43 @@ function scheduleRebuild(delayMs = 100) {
   }, delayMs);
 }
 
-async function rebuildAssets() {
+function surfaceCount() {
+  return currentSprites.size * (state.meta.includeSD ? 2 : 1);
+}
+
+async function rebuildAssets(dirtyGroups) {
+  if (dirtyGroups !== undefined) markDirty(dirtyGroups);
   if (rebuildTimer) {
     clearTimeout(rebuildTimer);
     rebuildTimer = 0;
   }
+  const effectiveDirty = forceAllDirty || !spriteCache
+    ? "all"
+    : [...pendingDirtyGroups];
+  forceAllDirty = false;
+  pendingDirtyGroups.clear();
+
   const seq = ++rebuildSeq;
-  document.documentElement.dataset.showcaseReady = "false";
-  el("statusBadge").textContent = "Rendering...";
-  const { canvases, files } = await generateAllSprites(state);
-  if (seq !== rebuildSeq) return;
-  currentSprites = canvases;
-  currentPngFiles = files;
-
-  el("iniPreview").textContent = buildSkinIni(state);
-  el("lazerPreview").textContent = buildSkinInfoJson(state);
-
-  sheetDirty = true;
-  if (el("sheetPane")?.classList.contains("active")) {
-    renderSpriteGrid(canvases);
+  if (effectiveDirty === "all" || effectiveDirty.length > 0) {
+    document.documentElement.dataset.showcaseReady = "false";
+    el("statusBadge").textContent = "Rendering...";
+    const { canvases, cache } = await generateSpriteCanvases(state, {
+      dirtyGroups: effectiveDirty,
+      cache: spriteCache,
+    });
+    if (seq !== rebuildSeq) return;
+    currentSprites = canvases;
+    spriteCache = cache;
+    sheetDirty = true;
+    if (el("sheetPane")?.classList.contains("active")) {
+      renderSpriteGrid(canvases);
+    }
+    if (previewController) previewController.redraw();
   }
 
-  if (previewController) previewController.redraw();
-  el("statusBadge").textContent = `${files.size} PNGs ready`;
+  refreshIniPreviews();
+
+  el("statusBadge").textContent = `${surfaceCount()} PNGs ready`;
   document.documentElement.dataset.showcaseReady = "true";
 }
 
@@ -83,7 +138,7 @@ function group(title, children) {
   return g;
 }
 
-function rangeField(label, value, min, max, step, onInput) {
+function rangeField(label, value, min, max, step, onInput, dirtyGroups = "all") {
   const wrap = document.createElement("label");
   wrap.className = "field";
   const row = document.createElement("div");
@@ -99,13 +154,13 @@ function rangeField(label, value, min, max, step, onInput) {
   input.addEventListener("input", () => {
     val.textContent = input.value;
     onInput(Number(input.value));
-    scheduleRebuild(100);
+    scheduleRebuild(100, dirtyGroups);
   });
   wrap.append(row, input);
   return wrap;
 }
 
-function selectField(label, value, options, onChange) {
+function selectField(label, value, options, onChange, dirtyGroups = "all") {
   const wrap = document.createElement("label");
   wrap.className = "field";
   wrap.textContent = label;
@@ -116,7 +171,7 @@ function selectField(label, value, options, onChange) {
     if (val === value) o.selected = true;
     sel.appendChild(o);
   }
-  sel.addEventListener("change", () => { onChange(sel.value); rebuildAssets(); });
+  sel.addEventListener("change", () => { onChange(sel.value); rebuildAssets(dirtyGroups); });
   wrap.appendChild(sel);
   return wrap;
 }
@@ -132,14 +187,14 @@ function renderTabControls() {
           ["standard", "Standard (Combo Colors)"],
           ["instafade", "Instafade (1.25x Baked Numbers)"],
           ["triplestack", "Triple-Stack (High-AR DT)"],
-        ], (v) => { state.circle.fadeMode = v; }),
-        rangeField("Diameter @2x (px)", state.circle.diameter2x, 180, 256, 2, (v) => { state.circle.diameter2x = v; }),
-        rangeField("Border Width (px)", state.circle.borderWidth, 4, 34, 1, (v) => { state.circle.borderWidth = v; }),
-        rangeField("Fill Opacity", state.circle.fillOpacity, 0, 1, 0.04, (v) => { state.circle.fillOpacity = v; }),
+        ], (v) => { state.circle.fadeMode = v; }, ["circles", "fonts", "modes"]),
+        rangeField("Diameter @2x (px)", state.circle.diameter2x, 180, 256, 2, (v) => { state.circle.diameter2x = v; }, ["circles", "modes"]),
+        rangeField("Border Width (px)", state.circle.borderWidth, 4, 34, 1, (v) => { state.circle.borderWidth = v; }, ["circles", "modes"]),
+        rangeField("Fill Opacity", state.circle.fillOpacity, 0, 1, 0.04, (v) => { state.circle.fillOpacity = v; }, ["circles", "modes"]),
         selectField("Fill Gradient", state.circle.fillGradient, [
           ["radial", "Radial"], ["linear", "Linear"], ["none", "Flat Solid"],
-        ], (v) => { state.circle.fillGradient = v; }),
-        rangeField("Glow Opacity", state.circle.glowOpacity, 0, 0.8, 0.05, (v) => { state.circle.glowOpacity = v; }),
+        ], (v) => { state.circle.fillGradient = v; }, ["circles", "modes"]),
+        rangeField("Glow Opacity", state.circle.glowOpacity, 0, 0.8, 0.05, (v) => { state.circle.glowOpacity = v; }, ["circles", "modes"]),
       ]),
     );
   } else if (activeTab === "colors") {
@@ -150,19 +205,19 @@ function renderTabControls() {
       chip.className = "combo-chip";
       const inp = document.createElement("input");
       inp.type = "color"; inp.value = hex;
-      inp.addEventListener("input", () => { state.colors.combos[idx] = inp.value; scheduleRebuild(100); });
+      inp.addEventListener("input", () => { state.colors.combos[idx] = inp.value; scheduleRebuild(100, ["circles", "modes"]); });
       chip.append(inp, document.createTextNode(`C${idx + 1}`));
       paletteWrap.appendChild(chip);
     });
     host.append(
       group("Combo Colors (up to 8)", [
         paletteWrap,
-        rangeField("Hue Shift", state.colors.hueShift, -180, 180, 5, (v) => { state.colors.hueShift = v; }),
-        rangeField("Saturation %", state.colors.saturation, 0, 160, 5, (v) => { state.colors.saturation = v; }),
-        rangeField("Brightness %", state.colors.brightness, 40, 150, 5, (v) => { state.colors.brightness = v; }),
+        rangeField("Hue Shift", state.colors.hueShift, -180, 180, 5, (v) => { state.colors.hueShift = v; }, ["circles", "modes"]),
+        rangeField("Saturation %", state.colors.saturation, 0, 160, 5, (v) => { state.colors.saturation = v; }, ["circles", "modes"]),
+        rangeField("Brightness %", state.colors.brightness, 40, 150, 5, (v) => { state.colors.brightness = v; }, ["circles", "modes"]),
       ]),
       group("Sliders", [
-        rangeField("Approach Width", state.circle.approachWidth, 4, 20, 1, (v) => { state.circle.approachWidth = v; }),
+        rangeField("Approach Width", state.circle.approachWidth, 4, 20, 1, (v) => { state.circle.approachWidth = v; }, ["circles"]),
       ]),
     );
   } else if (activeTab === "fonts") {
@@ -177,7 +232,7 @@ function renderTabControls() {
       await face.load();
       document.fonts.add(face);
       state.fonts.customFontName = "UserSkinFont";
-      rebuildAssets();
+      rebuildAssets(["fonts", "hud", "judgements"]);
     });
     host.append(
       group("Combo & Score Typography", [
@@ -185,23 +240,23 @@ function renderTabControls() {
           ["numbers", "Numeric Digits (0-9)"],
           ["dots", "Minimalist Dots"],
           ["blank", "Blank / Numberless"],
-        ], (v) => { state.fonts.defaultStyle = v; }),
-        rangeField("Default Size", state.fonts.defaultSize, 40, 128, 2, (v) => { state.fonts.defaultSize = v; }),
-        rangeField("HitCircleOverlap", state.fonts.hitCircleOverlap, -10, 40, 1, (v) => { state.fonts.hitCircleOverlap = v; }),
-        rangeField("Score Size", state.fonts.scoreSize, 36, 92, 2, (v) => { state.fonts.scoreSize = v; }),
+        ], (v) => { state.fonts.defaultStyle = v; }, ["fonts"]),
+        rangeField("Default Size", state.fonts.defaultSize, 40, 128, 2, (v) => { state.fonts.defaultSize = v; }, ["fonts"]),
+        rangeField("HitCircleOverlap", state.fonts.hitCircleOverlap, -10, 40, 1, (v) => { state.fonts.hitCircleOverlap = v; }, ["fonts"]),
+        rangeField("Score Size", state.fonts.scoreSize, 36, 92, 2, (v) => { state.fonts.scoreSize = v; }, ["fonts"]),
         fontInput,
       ]),
     );
   } else if (activeTab === "cursor") {
     host.append(
       group("Cursor & Trail", [
-        rangeField("Cursor Size @2x", state.cursor.size2x, 48, 160, 4, (v) => { state.cursor.size2x = v; }),
-        rangeField("Core Radius", state.cursor.coreRadius, 4, 32, 1, (v) => { state.cursor.coreRadius = v; }),
+        rangeField("Cursor Size @2x", state.cursor.size2x, 48, 160, 4, (v) => { state.cursor.size2x = v; }, ["cursor"]),
+        rangeField("Core Radius", state.cursor.coreRadius, 4, 32, 1, (v) => { state.cursor.coreRadius = v; }, ["cursor"]),
         selectField("Trail Mode", state.cursor.trailMode, [
           ["standard", "Standard Trail (cursortrail.png)"],
           ["long_additive", "Long Additive Trail (+ cursormiddle.png)"],
-        ], (v) => { state.cursor.trailMode = v; }),
-        rangeField("Followpoint Frames", state.cursor.followpointFrames, 1, 12, 1, (v) => { state.cursor.followpointFrames = v; }),
+        ], (v) => { state.cursor.trailMode = v; }, ["cursor"]),
+        rangeField("Followpoint Frames", state.cursor.followpointFrames, 1, 12, 1, (v) => { state.cursor.followpointFrames = v; }, ["cursor"]),
       ]),
     );
   } else if (activeTab === "hud") {
@@ -210,7 +265,7 @@ function renderTabControls() {
     userWrap.textContent = "Healthbar Username";
     const uInp = document.createElement("input");
     uInp.type = "text"; uInp.value = state.hud.username;
-    uInp.addEventListener("input", () => { state.hud.username = uInp.value; rebuildAssets(); });
+    uInp.addEventListener("input", () => { state.hud.username = uInp.value; rebuildAssets(["hud"]); });
     userWrap.appendChild(uInp);
     host.append(
       group("Healthbar & Judgements", [
@@ -218,8 +273,8 @@ function renderTabControls() {
         selectField("300 Judgement", state.hud.judgementStyle, [
           ["minimal", "Show 300/100/50/X"],
           ["hidden300", "Hide 300 (Competitive)"],
-        ], (v) => { state.hud.judgementStyle = v; }),
-        rangeField("Slider Follow Opacity", state.hud.sliderFollowOpacity, 0.2, 1, 0.05, (v) => { state.hud.sliderFollowOpacity = v; }),
+        ], (v) => { state.hud.judgementStyle = v; }, ["judgements"]),
+        rangeField("Slider Follow Opacity", state.hud.sliderFollowOpacity, 0.2, 1, 0.05, (v) => { state.hud.sliderFollowOpacity = v; }, ["hud"]),
       ]),
     );
   } else if (activeTab === "audio") {
@@ -229,12 +284,12 @@ function renderTabControls() {
           ["clean_click", "Clean Click + Soft Clap"],
           ["soft_thock", "Soft Thock"],
           ["crisp_synth", "Crisp Synth"],
-        ], (v) => { state.audio.preset = v; }),
-        rangeField("Audio Volume", state.audio.volume, 0.1, 1, 0.05, (v) => { state.audio.volume = v; }),
+        ], (v) => { state.audio.preset = v; }, []),
+        rangeField("Audio Volume", state.audio.volume, 0.1, 1, 0.05, (v) => { state.audio.volume = v; }, []),
       ]),
     );
   } else if (activeTab === "modes") {
-    const checkRow = (label, checked, onChange) => {
+    const checkRow = (label, checked, onChange, controlKey) => {
       const wrap = document.createElement("label");
       wrap.className = "mode-check-row";
       const txt = document.createElement("span");
@@ -242,11 +297,12 @@ function renderTabControls() {
       const inp = document.createElement("input");
       inp.type = "checkbox";
       inp.checked = checked;
-      inp.addEventListener("change", () => { onChange(inp.checked); rebuildAssets(); });
+      if (controlKey) inp.dataset.modeControl = controlKey;
+      inp.addEventListener("change", () => { onChange(inp.checked); rebuildAssets(["modes"]); });
       wrap.append(txt, inp);
       return wrap;
     };
-    const colorRow = (label, value, onInput) => {
+    const colorRow = (label, value, onInput, controlKey) => {
       const wrap = document.createElement("label");
       wrap.className = "mode-color-row";
       const txt = document.createElement("span");
@@ -254,31 +310,36 @@ function renderTabControls() {
       const inp = document.createElement("input");
       inp.type = "color";
       inp.value = value;
-      inp.addEventListener("input", () => { onInput(inp.value); scheduleRebuild(100); });
+      if (controlKey) inp.dataset.modeControl = controlKey;
+      inp.addEventListener("input", () => { onInput(inp.value); scheduleRebuild(100, ["modes"]); });
       wrap.append(txt, inp);
       return wrap;
     };
+    const maniaKeysField = selectField("Preview Keycount", String(state.modes.maniaKeys), [
+      ["4", "4K (D F J K)"],
+      ["7", "7K (S D F Space J K L)"],
+    ], (v) => { state.modes.maniaKeys = Number(v); }, ["modes"]);
+    maniaKeysField.querySelector("select").dataset.modeControl = "maniaKeys";
+    const maniaStyleField = selectField("Note Style", state.modes.maniaStyle, [
+      ["bars", "Bars"],
+      ["circles", "Circles"],
+      ["arrows", "Arrows"],
+    ], (v) => { state.modes.maniaStyle = v; }, ["modes"]);
+    maniaStyleField.querySelector("select").dataset.modeControl = "maniaStyle";
     host.append(
       group("Multi-Mode DNA Graft", [
-        checkRow("Include osu!taiko sprites", state.modes.includeTaiko, (v) => { state.modes.includeTaiko = v; }),
-        colorRow("Taiko Don", state.modes.taikoDon, (v) => { state.modes.taikoDon = v; }),
-        colorRow("Taiko Kat", state.modes.taikoKat, (v) => { state.modes.taikoKat = v; }),
+        checkRow("Include osu!taiko sprites", state.modes.includeTaiko, (v) => { state.modes.includeTaiko = v; }, "includeTaiko"),
+        colorRow("Taiko Don", state.modes.taikoDon, (v) => { state.modes.taikoDon = v; }, "taikoDon"),
+        colorRow("Taiko Kat", state.modes.taikoKat, (v) => { state.modes.taikoKat = v; }, "taikoKat"),
       ]),
       group("osu!catch", [
-        checkRow("Include osu!catch sprites + INI", state.modes.includeCatch, (v) => { state.modes.includeCatch = v; }),
-        colorRow("HyperDash Color", state.modes.catchHyperDash, (v) => { state.modes.catchHyperDash = v; }),
+        checkRow("Include osu!catch sprites + INI", state.modes.includeCatch, (v) => { state.modes.includeCatch = v; }, "includeCatch"),
+        colorRow("HyperDash Color", state.modes.catchHyperDash, (v) => { state.modes.catchHyperDash = v; }, "catchHyperDash"),
       ]),
       group("osu!mania", [
-        checkRow("Include osu!mania sprites + 4K/7K INI", state.modes.includeMania, (v) => { state.modes.includeMania = v; }),
-        selectField("Preview Keycount", String(state.modes.maniaKeys), [
-          ["4", "4K (D F J K)"],
-          ["7", "7K (S D F Space J K L)"],
-        ], (v) => { state.modes.maniaKeys = Number(v); }),
-        selectField("Note Style", state.modes.maniaStyle, [
-          ["bars", "Bars"],
-          ["circles", "Circles"],
-          ["arrows", "Arrows"],
-        ], (v) => { state.modes.maniaStyle = v; }),
+        checkRow("Include osu!mania sprites + 4K/7K INI", state.modes.includeMania, (v) => { state.modes.includeMania = v; }, "includeMania"),
+        maniaKeysField,
+        maniaStyleField,
       ]),
     );
   } else if (activeTab === "mixer") {
@@ -297,7 +358,11 @@ function activateTab(tab) {
 }
 
 function generatedSurfaceNames() {
-  const names = new Set(currentPngFiles.keys());
+  const names = new Set();
+  for (const base of currentSprites.keys()) {
+    names.add(`${base}@2x.png`);
+    if (state.meta.includeSD) names.add(`${base}.png`);
+  }
   if (state.meta.includeHitsounds) {
     for (const n of hitsoundFileNames(state)) names.add(n);
   }
@@ -338,7 +403,7 @@ function renderImportPanel(imp, surface) {
   remove.dataset.mixRemove = imp.id;
   remove.addEventListener("click", () => {
     removeImport(state, imp.id);
-    rebuildAssets().then(() => renderTabControls());
+    rebuildAssets("all").then(() => renderTabControls());
   });
   head.append(title, meta, remove);
   g.appendChild(head);
@@ -412,7 +477,7 @@ function renderMixFileRow(imp, name, surface) {
   sel.addEventListener("change", () => {
     if (sel.value) state.sources.set(name, sel.value);
     else state.sources.delete(name);
-    rebuildAssets();
+    rebuildAssets("all");
   });
   row.append(label, sel);
   return row;
@@ -441,33 +506,46 @@ function renderSettingRow(imp, section, key, value) {
 }
 
 async function exportOsk() {
-  const output = new Map();
-  for (const [name, data] of currentPngFiles.entries()) output.set(name, data);
-  if (state.meta.includeHitsounds) {
-    for (const [name, data] of generateHitsounds(state).entries()) {
-      output.set(name, resolveImportedBytes(state, name) ?? data);
+  const badge = el("statusBadge");
+  const prevText = badge.textContent;
+  if (rebuildTimer || forceAllDirty || pendingDirtyGroups.size > 0) {
+    await rebuildAssets();
+  }
+  badge.textContent = "Packaging .osk...";
+  try {
+    const pngFiles = await encodeSpritesToPngFiles(currentSprites, state);
+    const output = new Map();
+    for (const [name, data] of pngFiles.entries()) output.set(name, data);
+    if (state.meta.includeHitsounds) {
+      for (const [name, data] of generateHitsounds(state).entries()) {
+        output.set(name, resolveImportedBytes(state, name) ?? data);
+      }
     }
-  }
-  for (const [name, importId] of state.sources) {
-    if (output.has(name)) continue;
-    const imp = state.imports.find((i) => i.id === importId);
-    const data = imp?.files.get(name);
-    if (data) output.set(name, data);
-  }
-  output.set("skin.ini", new TextEncoder().encode(buildSkinIni(state)));
-  if (state.meta.lazerCompatible) {
-    output.set("skininfo.json", new TextEncoder().encode(buildSkinInfoJson(state)));
-  }
-  const credits = await buildExportCredits(state, output);
-  if (credits) output.set("credits.ini", new TextEncoder().encode(credits));
+    for (const [name, importId] of state.sources) {
+      if (output.has(name)) continue;
+      const imp = state.imports.find((i) => i.id === importId);
+      const data = imp?.files.get(name);
+      if (data) output.set(name, data);
+    }
+    output.set("skin.ini", new TextEncoder().encode(buildSkinIni(state)));
+    if (state.meta.lazerCompatible) {
+      output.set("skininfo.json", new TextEncoder().encode(buildSkinInfoJson(state)));
+    }
+    const credits = await buildExportCredits(state, output);
+    if (credits) output.set("credits.ini", new TextEncoder().encode(credits));
 
-  const entries = [...output.entries()].map(([name, data]) => ({ name, data }));
-  const blob = buildZip(entries);
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `${state.meta.name.replace(/[^\w.-]+/g, "_")}.osk`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    const entries = [...output.entries()].map(([name, data]) => ({ name, data }));
+    const blob = await buildZipCompressed(entries);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${state.meta.name.replace(/[^\w.-]+/g, "_")}.osk`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    badge.textContent = `${pngFiles.size} PNGs ready`;
+  } catch (err) {
+    console.error("Export failed", err);
+    badge.textContent = prevText || "Export failed";
+  }
 }
 
 async function loadGallery() {
@@ -577,17 +655,35 @@ function wireEvents() {
       }
     }
     if (!imported) return;
-    await rebuildAssets();
+    await rebuildAssets("all");
     activateTab("mixer");
   });
 
   el("importPresetInput").addEventListener("change", async (e) => {
     const f = e.target.files?.[0];
+    e.target.value = "";
     if (!f) return;
     const parsed = JSON.parse(await f.text());
-    state = cloneState({ ...DEFAULT_STATE, ...parsed });
-    await rebuildAssets();
+    const prevImports = state.imports;
+    const prevSources = state.sources;
+    const prevIniOverrides = state.iniOverrides;
+    const merged = deepMergeObject(DEFAULT_STATE, parsed);
+    state = cloneState(merged);
+    state.imports = prevImports;
+    state.sources = prevSources;
+    state.iniOverrides = prevIniOverrides;
+    syncMetaInputs();
+    await rebuildAssets("all");
     renderTabControls();
+  });
+
+  el("metaNameInput")?.addEventListener("input", (e) => {
+    state.meta.name = e.target.value;
+    refreshIniPreviews();
+  });
+  el("metaAuthorInput")?.addEventListener("input", (e) => {
+    state.meta.author = e.target.value;
+    refreshIniPreviews();
   });
 
   el("copyIniBtn").addEventListener("click", () => navigator.clipboard?.writeText(el("iniPreview").textContent));
@@ -605,8 +701,9 @@ function wireEvents() {
 
 (async function init() {
   wireEvents();
+  syncMetaInputs();
   renderTabControls();
   previewController = startPreview(el("previewCanvas"), () => state, () => currentSprites);
-  await rebuildAssets();
+  await rebuildAssets("all");
   await loadGallery();
 })();

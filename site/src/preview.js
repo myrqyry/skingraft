@@ -74,6 +74,49 @@ export function startPreview(canvas, getState, getCanvases) {
     return a === 1 ? `rgb(${r},${g},${b})` : `rgba(${r},${g},${b},${a})`;
   }
 
+  function drawTintedSprite(spr, [r, g, b], x, y, dw, dh) {
+    if (!spr) return;
+    if (tintCanvas.width !== spr.width || tintCanvas.height !== spr.height) {
+      tintCanvas.width = Math.max(1, spr.width);
+      tintCanvas.height = Math.max(1, spr.height);
+    }
+    tintCtx.globalCompositeOperation = "source-over";
+    tintCtx.clearRect(0, 0, tintCanvas.width, tintCanvas.height);
+    tintCtx.drawImage(spr, 0, 0);
+    tintCtx.globalCompositeOperation = "multiply";
+    tintCtx.fillStyle = `rgb(${r},${g},${b})`;
+    tintCtx.fillRect(0, 0, tintCanvas.width, tintCanvas.height);
+    tintCtx.globalCompositeOperation = "destination-in";
+    tintCtx.drawImage(spr, 0, 0);
+    tintCtx.globalCompositeOperation = "source-over";
+    ctx.drawImage(tintCanvas, x, y, dw, dh);
+  }
+
+  function seedModePreview(mode, state) {
+    if (mode === "taiko" && taiko.notes.length === 0) {
+      taiko.notes.push(
+        { x: 520, type: "don", big: false, hit: false },
+        { x: 700, type: "kat", big: false, hit: false },
+        { x: 900, type: "don", big: true, hit: false },
+        { x: 1100, type: "kat", big: true, hit: false },
+      );
+      taiko.nextSpawn = t + 28;
+    } else if (mode === "catch" && catchSt.fruits.length === 0) {
+      catchSt.fruits.push(
+        { x: 420, y: 260, vy: 3.8, kind: "fruit-apple", col: hexToRgbTuple(state.colors.combos[1] || "#ff66aa", state.colors), r: 28, hyper: false },
+        { x: 640, y: 200, vy: 4.1, kind: "fruit-pear", col: hexToRgbTuple(state.colors.combos[2] || "#8ae9b4", state.colors), r: 28, hyper: true },
+        { x: 860, y: 310, vy: 3.6, kind: "fruit-orange", col: hexToRgbTuple(state.colors.combos[3] || "#ffce6b", state.colors), r: 28, hyper: false },
+      );
+      catchSt.nextSpawn = t + 24;
+    } else if (mode === "mania" && mania.notes.length === 0) {
+      const kCount = Number(state.modes?.maniaKeys) === 7 ? 7 : 4;
+      for (let i = 0; i < kCount; i++) {
+        mania.notes.push({ lane: i, y: 120 + (i % 3) * 115, hit: false });
+      }
+      mania.nextSpawn = t + 18;
+    }
+  }
+
   function attachListenersForMode(mode) {
     cleanupModeListeners();
     activeMode = mode;
@@ -324,19 +367,36 @@ export function startPreview(canvas, getState, getCanvases) {
     if (hbg) ctx.drawImage(hbg, 18, 14, 340, 48);
     if (hcol) ctx.drawImage(hcol, 24, 19, 250, 15);
 
-    // Track lane
-    ctx.fillStyle = "rgba(10,13,22,0.9)";
-    ctx.fillRect(0, trackY - trackH / 2, w, trackH);
+    // Track lane (use generated taiko-bar-right when available)
+    const barRight = sprites.get("taiko-bar-right");
+    if (barRight) {
+      ctx.drawImage(barRight, 192, trackY - trackH / 2, w - 192, trackH);
+    } else {
+      ctx.fillStyle = "rgba(10,13,22,0.9)";
+      ctx.fillRect(0, trackY - trackH / 2, w, trackH);
+    }
     ctx.fillStyle = state.hud.accent || "#ff66aa";
     ctx.fillRect(0, trackY - trackH / 2, w, 4);
     ctx.fillRect(0, trackY + trackH / 2 - 4, w, 4);
 
-    // Drum panel left
-    ctx.fillStyle = state.hud.bgColor || "#141824";
-    ctx.fillRect(0, trackY - trackH / 2, 192, trackH);
+    // Drum panel left (use generated taiko-bar-left when available)
+    const barLeft = sprites.get("taiko-bar-left");
+    if (barLeft) {
+      ctx.drawImage(barLeft, 0, trackY - trackH / 2, 192, trackH);
+    } else {
+      ctx.fillStyle = state.hud.bgColor || "#141824";
+      ctx.fillRect(0, trackY - trackH / 2, 192, trackH);
+    }
 
-    // Finisher flash behind judgement ring
-    if (taiko.flashFinisher > 0.02) {
+    // Taiko glow sprite behind judgement ring
+    const tGlow = sprites.get("taiko-glow");
+    const glowAlpha = Math.max(0.28, taiko.flashFinisher * 0.85, taiko.flashDon * 0.65, taiko.flashKat * 0.5);
+    if (tGlow) {
+      ctx.save();
+      ctx.globalAlpha = glowAlpha;
+      ctx.drawImage(tGlow, taiko.hitX - 110, trackY - 110, 220, 220);
+      ctx.restore();
+    } else if (taiko.flashFinisher > 0.02) {
       const fg = ctx.createRadialGradient(taiko.hitX, trackY, 10, taiko.hitX, trackY, 150);
       fg.addColorStop(0, `rgba(255,255,255,${taiko.flashFinisher * 0.55})`);
       fg.addColorStop(1, "rgba(0,0,0,0)");
@@ -346,24 +406,41 @@ export function startPreview(canvas, getState, getCanvases) {
       ctx.fill();
     }
 
-    // Mini drum visual
+    // Mini drum visual (live sprites when present, otherwise live colors)
     const drumX = 96;
     const drumR = 64;
-    ctx.fillStyle = rgbStr(katRgb, 0.25 + taiko.flashKat * 0.7);
-    ctx.beginPath();
-    ctx.arc(drumX, trackY, drumR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = rgbStr(katRgb, 0.9);
-    ctx.lineWidth = 6;
-    ctx.stroke();
+    const drumOuter = sprites.get("taiko-drum-outer");
+    const drumInner = sprites.get("taiko-drum-inner");
+    if (drumOuter) {
+      ctx.save();
+      ctx.globalAlpha = 0.72 + taiko.flashKat * 0.28;
+      ctx.drawImage(drumOuter, drumX - drumR, trackY - drumR, drumR * 2, drumR * 2);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = rgbStr(katRgb, 0.25 + taiko.flashKat * 0.7);
+      ctx.beginPath();
+      ctx.arc(drumX, trackY, drumR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = rgbStr(katRgb, 0.9);
+      ctx.lineWidth = 6;
+      ctx.stroke();
+    }
 
-    ctx.fillStyle = rgbStr(donRgb, 0.35 + taiko.flashDon * 0.65);
-    ctx.beginPath();
-    ctx.arc(drumX, trackY, drumR * 0.62, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = 3;
-    ctx.stroke();
+    if (drumInner) {
+      const innerR = drumR * 0.68;
+      ctx.save();
+      ctx.globalAlpha = 0.8 + taiko.flashDon * 0.2;
+      ctx.drawImage(drumInner, drumX - innerR, trackY - innerR, innerR * 2, innerR * 2);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = rgbStr(donRgb, 0.35 + taiko.flashDon * 0.65);
+      ctx.beginPath();
+      ctx.arc(drumX, trackY, drumR * 0.62, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
 
     // Hit target ring
     ctx.strokeStyle = "rgba(255,255,255,0.45)";
@@ -372,23 +449,36 @@ export function startPreview(canvas, getState, getCanvases) {
     ctx.arc(taiko.hitX, trackY, 46, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Draw notes
+    // Draw notes from live tinted sprites when available
+    const noteSpr = sprites.get("taikohitcircle");
+    const noteOvl = sprites.get("taikohitcircleoverlay");
+    const bigSpr = sprites.get("taikobigcircle");
+    const bigOvl = sprites.get("taikobigcircleoverlay");
+
     for (const n of taiko.notes) {
       if (n.hit) continue;
       const r = n.big ? 58 : 42;
       const col = n.type === "don" ? donRgb : katRgb;
-      ctx.fillStyle = rgbStr(col, 0.92);
-      ctx.beginPath();
-      ctx.arc(n.x, trackY, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = state.circle.fadeMode !== "standard" ? 7 : 5;
-      ctx.stroke();
-      ctx.strokeStyle = "rgba(0,0,0,0.28)";
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(n.x, trackY, r - 6, 0, Math.PI * 2);
-      ctx.stroke();
+      const spr = n.big ? bigSpr : noteSpr;
+      const ovl = n.big ? bigOvl : noteOvl;
+      if (spr) {
+        const size = r * 2.25;
+        drawTintedSprite(spr, col, n.x - size / 2, trackY - size / 2, size, size);
+        if (ovl) ctx.drawImage(ovl, n.x - size / 2, trackY - size / 2, size, size);
+      } else {
+        ctx.fillStyle = rgbStr(col, 0.92);
+        ctx.beginPath();
+        ctx.arc(n.x, trackY, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = state.circle.fadeMode !== "standard" ? 7 : 5;
+        ctx.stroke();
+        ctx.strokeStyle = "rgba(0,0,0,0.28)";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(n.x, trackY, r - 6, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
 
     // Judgement & combo
@@ -421,7 +511,16 @@ export function startPreview(canvas, getState, getCanvases) {
     if (hbg) ctx.drawImage(hbg, 18, 14, 340, 48);
     if (hcol) ctx.drawImage(hcol, 24, 19, 250, 15);
 
-    // Afterimage trail
+    // Afterimage trail (always show subtle hyperdash glow halo around catcher plate so color changes are immediately visible)
+    const catcherGlowAlpha = catchSt.shiftHeld || catchSt.kiaiTimer > 0 ? 0.55 : 0.28;
+    const hg = ctx.createRadialGradient(catchSt.catcherX, railY, 12, catchSt.catcherX, railY, 110);
+    hg.addColorStop(0, rgbStr(hdRgb, catcherGlowAlpha));
+    hg.addColorStop(1, rgbStr(hdRgb, 0));
+    ctx.fillStyle = hg;
+    ctx.beginPath();
+    ctx.arc(catchSt.catcherX, railY, 110, 0, Math.PI * 2);
+    ctx.fill();
+
     for (const tr of catchSt.trail) {
       ctx.fillStyle = rgbStr(hdRgb, tr.a * 0.55);
       ctx.beginPath();
@@ -430,7 +529,7 @@ export function startPreview(canvas, getState, getCanvases) {
     }
 
     // Rail
-    ctx.strokeStyle = "rgba(255,255,255,0.12)";
+    ctx.strokeStyle = rgbStr(hdRgb, 0.22);
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(80, railY);
@@ -500,6 +599,15 @@ export function startPreview(canvas, getState, getCanvases) {
     const stageX = Math.round((w - stageW) / 2);
     const hitY = 580;
 
+    // Prune stale notes/pressed/flash if keycount decreased from 7K to 4K
+    mania.notes = mania.notes.filter((n) => n.lane < kCount);
+    for (const lane of [...mania.pressed]) {
+      if (lane >= kCount) mania.pressed.delete(lane);
+    }
+    for (const lane of [...mania.flash.keys()]) {
+      if (lane >= kCount) mania.flash.delete(lane);
+    }
+
     const c1 = hexToRgbTuple(state.colors.combos[0] || "#58c4ff", state.colors);
     const c2 = hexToRgbTuple(state.colors.combos[1] || "#ff66aa", state.colors);
     const cS = hexToRgbTuple(state.colors.combos[3] || "#ffce6b", state.colors);
@@ -520,12 +628,23 @@ export function startPreview(canvas, getState, getCanvases) {
     if (hbg) ctx.drawImage(hbg, 18, 14, 340, 48);
     if (hcol) ctx.drawImage(hcol, 24, 19, 250, 15);
 
-    // Stage background + side rails
+    // Stage background + side rails (use generated mania-stage-left/right when available)
     ctx.fillStyle = "rgba(8,10,18,0.92)";
     ctx.fillRect(stageX, 0, stageW, h);
-    ctx.fillStyle = state.hud.accent || "#ff66aa";
-    ctx.fillRect(stageX - 6, 0, 6, h);
-    ctx.fillRect(stageX + stageW, 0, 6, h);
+    const stageLeftSpr = sprites.get("mania-stage-left");
+    const stageRightSpr = sprites.get("mania-stage-right");
+    if (stageLeftSpr) {
+      ctx.drawImage(stageLeftSpr, stageX - 24, 0, 24, h);
+    } else {
+      ctx.fillStyle = state.hud.accent || "#ff66aa";
+      ctx.fillRect(stageX - 6, 0, 6, h);
+    }
+    if (stageRightSpr) {
+      ctx.drawImage(stageRightSpr, stageX + stageW, 0, 24, h);
+    } else {
+      ctx.fillStyle = state.hud.accent || "#ff66aa";
+      ctx.fillRect(stageX + stageW, 0, 6, h);
+    }
 
     // Lane dividers & pressed glow
     for (let i = 0; i < kCount; i++) {
@@ -636,6 +755,15 @@ export function startPreview(canvas, getState, getCanvases) {
       ctx.fillStyle = mania.lastJudge === "300" ? "#58c4ff" : "#56e39f";
       ctx.fillText(mania.lastJudge, w / 2, 220);
     }
+
+    ctx.textAlign = "left";
+    ctx.font = "600 15px system-ui, sans-serif";
+    ctx.fillStyle = "rgba(238,241,248,0.62)";
+    ctx.fillText(
+      kCount === 7 ? "Mania 7K — S D F Space J K L" : "Mania 4K — D F J K",
+      20,
+      h - 20,
+    );
   }
 
   function stepSimulation(step) {
@@ -806,7 +934,10 @@ export function startPreview(canvas, getState, getCanvases) {
       const state = getState();
       if (state.modes) state.modes.previewMode = mode;
       lastTime = 0;
-      if (!frozen) attachListenersForMode(mode);
+      if (!frozen) {
+        attachListenersForMode(mode);
+        seedModePreview(mode, state);
+      }
       renderFrame();
       startLoop();
     },
