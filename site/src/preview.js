@@ -382,25 +382,38 @@ export function startPreview(canvas, getState, getCanvases) {
     if (hbg) ctx.drawImage(hbg, 18, 14, 340, 48);
     if (hcol) ctx.drawImage(hcol, 24, 19, 250, 15);
 
-    // Pippidon mascot above the Taiko track (cleanly hidden when includePippidon is off)
+    // Pippidon mascot anchored BottomLeft above the Taiko track (BPM-synced 0 1 2 3 4 5 6 5 6 5 4 3 2 1 0)
     if (tCfg.includePippidon !== false) {
-      const pipKey = taiko.failTimer > 0
-        ? "pippidonfail0"
+      const pipPose = taiko.failTimer > 0
+        ? "fail"
         : (taiko.kiaiTimer > 0 || taiko.flashFinisher > 0.15)
-          ? "pippidonkiai0"
+          ? "kiai"
           : taiko.combo >= 4
-            ? "pippidonclear0"
-            : "pippidonidle0";
-      const pipSpr = sprites.get(pipKey) || sprites.get("pippidonidle0");
+            ? "clear"
+            : "idle";
+      const pipOrder = [0, 1, 2, 3, 4, 5, 6, 5, 6, 5, 4, 3, 2, 1, 0];
+      const available = [];
+      for (let i = 0; i <= 6; i++) {
+        const s = sprites.get(`pippidon${pipPose}${i}`);
+        if (s) available.push({ idx: i, spr: s });
+      }
+      const fallbackSpr = available.length === 0 ? sprites.get("pippidonidle0") : null;
+      let pipSpr = fallbackSpr;
+      if (available.length > 0) {
+        const stepIdx = Math.floor(t * 0.22) % pipOrder.length;
+        const targetFrame = pipOrder[stepIdx];
+        const exact = available.find((a) => a.idx === targetFrame);
+        pipSpr = exact ? exact.spr : available[stepIdx % available.length].spr;
+      }
       if (pipSpr) {
         const pScale = Math.max(0.7, Math.min(1.35, Number(tCfg.pippidonScale ?? 1.0)));
-        const drawSize = Math.round(142 * pScale);
-        const bounceSpeed = pipKey === "pippidonkiai0" ? 0.24 : pipKey === "pippidonfail0" ? 0.05 : 0.12;
-        const bounceAmp = pipKey === "pippidonkiai0" ? 14 : pipKey === "pippidonfail0" ? 2 : 7;
-        const bounceY = Math.abs(Math.sin(t * bounceSpeed)) * bounceAmp;
-        const px = 148 - drawSize / 2;
-        const py = trackY - trackH / 2 - drawSize + 20 - bounceY;
-        ctx.drawImage(pipSpr, px, py, drawSize, drawSize);
+        const maxH = Math.round(142 * pScale);
+        const ratio = pipSpr.width && pipSpr.height ? pipSpr.width / pipSpr.height : 1;
+        const drawH = maxH;
+        const drawW = Math.round(maxH * ratio);
+        const px = 22; // BottomLeft anchor
+        const py = Math.round(trackY - trackH / 2 - drawH);
+        ctx.drawImage(pipSpr, px, py, drawW, drawH);
       }
     }
 
@@ -411,6 +424,21 @@ export function startPreview(canvas, getState, getCanvases) {
     } else {
       ctx.fillStyle = "rgba(10,13,22,0.9)";
       ctx.fillRect(0, trackY - trackH / 2, w, trackH);
+    }
+    const barRightGlow = sprites.get("taiko-bar-right-glow");
+    if (barRightGlow && (taiko.kiaiTimer > 0 || taiko.flashFinisher > 0.1 || taiko.flashDon > 0.2)) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(0.85, Math.max(taiko.kiaiTimer > 0 ? 0.5 : 0, taiko.flashFinisher * 0.7, taiko.flashDon * 0.25));
+      ctx.drawImage(barRightGlow, 192, trackY - trackH / 2, w - 192, trackH);
+      ctx.restore();
+    }
+    const barlineSpr = sprites.get("taiko-barline");
+    if (barlineSpr) {
+      const spacing = 220;
+      const scroll = (t * 6.5) % spacing;
+      for (let bx = w - scroll; bx > 192; bx -= spacing) {
+        ctx.drawImage(barlineSpr, bx, trackY - trackH / 2, 4, trackH);
+      }
     }
     ctx.fillStyle = rgbStr(railRgb);
     ctx.fillRect(0, trackY - trackH / 2, w, 5);
@@ -445,16 +473,22 @@ export function startPreview(canvas, getState, getCanvases) {
       }
     }
 
-    // Mini drum visual (live sprites when present, otherwise live colors)
+    // Mini drum visual (mirrored halves: left half + horizontally flipped right half)
     const drumX = 96;
     const drumR = 64;
     const drumOuter = sprites.get("taiko-drum-outer");
     const drumInner = sprites.get("taiko-drum-inner");
-    if (drumOuter) {
+    const drawMirroredHalf = (spr, cx, cy, halfW, h, alpha) => {
       ctx.save();
-      ctx.globalAlpha = 0.78 + taiko.flashKat * 0.22;
-      ctx.drawImage(drumOuter, drumX - drumR, trackY - drumR, drumR * 2, drumR * 2);
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(spr, cx - halfW, cy - h / 2, halfW, h);
+      ctx.translate(cx, cy);
+      ctx.scale(-1, 1);
+      ctx.drawImage(spr, -halfW, -h / 2, halfW, h);
       ctx.restore();
+    };
+    if (drumOuter) {
+      drawMirroredHalf(drumOuter, drumX, trackY, 68, 152, 0.78 + taiko.flashKat * 0.22);
     } else {
       ctx.fillStyle = rgbStr(drumOuterRgb, 0.35 + taiko.flashKat * 0.6);
       ctx.beginPath();
@@ -466,11 +500,7 @@ export function startPreview(canvas, getState, getCanvases) {
     }
 
     if (drumInner) {
-      const innerR = drumR * 0.68;
-      ctx.save();
-      ctx.globalAlpha = 0.85 + taiko.flashDon * 0.15;
-      ctx.drawImage(drumInner, drumX - innerR, trackY - innerR, innerR * 2, innerR * 2);
-      ctx.restore();
+      drawMirroredHalf(drumInner, drumX, trackY, 68, 152, 0.85 + taiko.flashDon * 0.15);
     } else {
       ctx.fillStyle = rgbStr(drumInnerRgb, 0.45 + taiko.flashDon * 0.55);
       ctx.beginPath();
@@ -544,7 +574,8 @@ export function startPreview(canvas, getState, getCanvases) {
     const hdRgb = hexToRgbTuple(cCfg.hyperDashColor || state.modes?.catchHyperDash || "#ff4466", state.colors);
     const railRgb = hexToRgbTuple(cCfg.railColor || cCfg.hyperDashColor || "#ff4466", state.colors);
     const catcherRgb = hexToRgbTuple(cCfg.catcherColor || "#58c4ff", state.colors);
-    const catcherW = Math.max(80, Math.min(220, Math.round(Number(cCfg.catcherWidth ?? 248) * 0.48)));
+    const cScale = Math.max(0.7, Math.min(1.35, Number(cCfg.catcherScale ?? 1.0)));
+    const trailW = Math.round(156 * (0.85 + 0.15 * cScale));
     const hdGlow = Math.max(0, Math.min(1, Number(cCfg.hyperDashGlow ?? 0.6)));
     const cGlow = Math.max(0, Math.min(1, Number(cCfg.glowStrength ?? 0.35)));
     const rimW = Math.max(1, Number(cCfg.rimWidth ?? 16) * 0.25);
@@ -553,6 +584,7 @@ export function startPreview(canvas, getState, getCanvases) {
       "fruit-pear": hexToRgbTuple(cCfg.pearColor || "#8ae9b4", state.colors),
       "fruit-grapes": hexToRgbTuple(cCfg.grapesColor || "#a78bfa", state.colors),
       "fruit-orange": hexToRgbTuple(cCfg.orangeColor || "#ffce6b", state.colors),
+      "fruit-bananas": hexToRgbTuple(cCfg.bananasColor || "#ffe066", state.colors),
       "fruit-drop": hexToRgbTuple(cCfg.dropColor || "#58c4ff", state.colors),
     };
     const railY = 580;
@@ -578,7 +610,7 @@ export function startPreview(canvas, getState, getCanvases) {
     for (const tr of catchSt.trail) {
       ctx.fillStyle = rgbStr(hdRgb, tr.a * Math.max(0.25, hdGlow));
       ctx.beginPath();
-      ctx.roundRect(tr.x - catcherW / 2, railY - 12, catcherW, 22, 11);
+      ctx.roundRect(tr.x - trailW / 2, railY - 12, trailW, 22, 11);
       ctx.fill();
     }
 
@@ -590,10 +622,11 @@ export function startPreview(canvas, getState, getCanvases) {
     ctx.lineTo(w - 80, railY);
     ctx.stroke();
 
-    // Draw fruits
+    // Draw fruits (base + paired overlay so HyperDash outline comes from base)
     for (const f of catchSt.fruits) {
       if (f.caught) continue;
       const spr = sprites.get(f.kind);
+      const ovl = f.kind !== "fruit-drop" ? sprites.get(`${f.kind}-overlay`) : null;
       const col = kindColor[f.kind] || f.col;
       if (cGlow > 0.02) {
         const fg = ctx.createRadialGradient(f.x, f.y, f.r * 0.4, f.x, f.y, f.r + 16);
@@ -613,6 +646,7 @@ export function startPreview(canvas, getState, getCanvases) {
       }
       if (spr) {
         ctx.drawImage(spr, f.x - f.r, f.y - f.r, f.r * 2, f.r * 2);
+        if (ovl) ctx.drawImage(ovl, f.x - f.r, f.y - f.r, f.r * 2, f.r * 2);
       } else {
         ctx.fillStyle = rgbStr(col, 0.92);
         ctx.beginPath();
@@ -624,7 +658,7 @@ export function startPreview(canvas, getState, getCanvases) {
       }
     }
 
-    // Draw catcher (keep 320x320 aspect ratio & align plate center at y=105 with railY)
+    // Draw top-anchored catcher (preserving sprite aspect ratio; default 612x260 @2x -> 306x130 SD)
     const catcherKey = catchSt.failTimer > 0
       ? "fruit-catcher-fail"
       : (catchSt.kiaiTimer > 0 || catchSt.shiftHeld)
@@ -633,16 +667,15 @@ export function startPreview(canvas, getState, getCanvases) {
 
     const cspr = sprites.get(catcherKey);
     if (cspr) {
-      const cScale = Math.max(0.7, Math.min(1.35, Number(cCfg.catcherScale ?? 1.0)));
-      const drawScale = 0.52 * (0.85 + 0.15 * cScale);
-      const drawW = Math.round(320 * drawScale);
-      const drawH = Math.round(320 * drawScale);
-      const plateOffsetY = Math.round(105 * drawScale);
-      ctx.drawImage(cspr, catchSt.catcherX - drawW / 2, railY - plateOffsetY, drawW, drawH);
+      const targetW = Math.round(184 * (0.85 + 0.15 * cScale));
+      const ratio = cspr.width && cspr.height ? cspr.height / cspr.width : (260 / 612);
+      const drawW = targetW;
+      const drawH = Math.round(targetW * ratio);
+      ctx.drawImage(cspr, catchSt.catcherX - drawW / 2, railY - 10, drawW, drawH);
     } else {
       ctx.fillStyle = catchSt.shiftHeld ? rgbStr(hdRgb, 0.95) : rgbStr(catcherRgb, 0.95);
       ctx.beginPath();
-      ctx.roundRect(catchSt.catcherX - catcherW / 2, railY - 12, catcherW, 20, 10);
+      ctx.roundRect(catchSt.catcherX - trailW / 2, railY - 12, trailW, 20, 10);
       ctx.fill();
       ctx.strokeStyle = "#ffffff";
       ctx.lineWidth = rimW;
@@ -908,12 +941,13 @@ export function startPreview(canvas, getState, getCanvases) {
 
       if (t >= catchSt.nextSpawn) {
         const cCfg = state.modes?.catch || {};
-        const kinds = ["fruit-apple", "fruit-pear", "fruit-grapes", "fruit-orange", "fruit-drop"];
+        const kinds = ["fruit-apple", "fruit-pear", "fruit-grapes", "fruit-orange", "fruit-bananas", "fruit-drop"];
         const cols = [
           cCfg.appleColor || "#ff66aa",
           cCfg.pearColor || "#8ae9b4",
           cCfg.grapesColor || "#a78bfa",
           cCfg.orangeColor || "#ffce6b",
+          cCfg.bananasColor || "#ffe066",
           cCfg.dropColor || "#58c4ff",
         ];
         const idx = Math.floor(Math.random() * kinds.length);
@@ -923,7 +957,7 @@ export function startPreview(canvas, getState, getCanvases) {
           vy: 3.6 + Math.random() * 2.2,
           kind: kinds[idx],
           col: hexToRgbTuple(cols[idx], state.colors),
-          r: idx === 4 ? 14 : 28,
+          r: idx === 5 ? 14 : 28,
           hyper: Math.random() < 0.16,
         });
         catchSt.nextSpawn = t + 26 + Math.floor(Math.random() * 18);

@@ -102,13 +102,13 @@ export const DEFAULT_STATE = {
       pearColor: "#8ae9b4",
       grapesColor: "#a78bfa",
       orangeColor: "#ffce6b",
+      bananasColor: "#ffe066",
       dropColor: "#58c4ff",
       rimWidth: 16,
       glowStrength: 0.35,
       hyperDashColor: "#ff4466",
       hyperDashGlow: 0.6,
       catcherColor: "#58c4ff",
-      catcherWidth: 248,
       catcherBodyColor: "#1e263b",
       catcherAccentColor: "#ff66aa",
       catcherScale: 1.0,
@@ -152,6 +152,8 @@ export function syncModeCompat(modes) {
 
   modes.includeCatch = Boolean(modes.catch.enabled);
   modes.catchHyperDash = modes.catch.hyperDashColor;
+  if ("catcherWidth" in modes.catch) delete modes.catch.catcherWidth;
+  if (!modes.catch.bananasColor) modes.catch.bananasColor = "#ffe066";
   if (!modes.catch.catcherBodyColor) modes.catch.catcherBodyColor = "#1e263b";
   if (!modes.catch.catcherAccentColor) modes.catch.catcherAccentColor = "#ff66aa";
   if (modes.catch.catcherScale === undefined) modes.catch.catcherScale = 1.0;

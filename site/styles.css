@@ -91,6 +91,15 @@ html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); f
 .mode-color-row input[type="color"] {
   width: 36px; height: 24px; padding: 0; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); cursor: pointer;
 }
+.upload-slot {
+  display: flex; flex-direction: column; gap: 5px; padding: 7px 8px;
+  border: 1px dashed var(--border); border-radius: 8px; background: var(--bg);
+}
+.upload-slot-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 0.76rem; }
+.upload-slot-label { font-family: var(--font-mono); color: var(--text); font-size: 0.72rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.upload-slot-status { font-size: 0.68rem; color: var(--muted); white-space: nowrap; }
+.upload-slot-actions { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.upload-slot-input { flex: 1; min-width: 0; font-size: 0.72rem; color: var(--muted); }
 .inline-check { display: inline-flex; align-items: center; gap: 4px; font-size: 0.78rem; color: var(--muted); }
 .status-badge { font-size: 0.74rem; padding: 3px 9px; border-radius: 999px; background: rgba(88,196,255,0.14); color: var(--accent-2); }
 .pane { display: none; }

@@ -363,10 +363,41 @@ function renderTabControls() {
           colorRow("Drum Outer Color", t.drumOuterColor, (v) => { t.drumOuterColor = v; }, "taiko.drumOuterColor"),
           colorRow("Rail Color", t.railColor, (v) => { t.railColor = v; }, "taiko.railColor"),
         ]),
-        group("Pippidon Mascot", [
-          checkRow("Include Pippidon mascot", t.includePippidon !== false, (v) => { t.includePippidon = v; }, "taiko.includePippidon"),
-          colorRow("Body Color", t.pippidonBodyColor, (v) => { t.pippidonBodyColor = v; }, "taiko.pippidonBodyColor"),
-          colorRow("Accent Color", t.pippidonAccentColor, (v) => { t.pippidonAccentColor = v; }, "taiko.pippidonAccentColor"),
+        group("Pippidon Mascot (BottomLeft)", [
+          checkRow("Include Pippidon mascot (optional)", t.includePippidon !== false, (v) => { t.includePippidon = v; }, "taiko.includePippidon"),
+          ...["idle", "kiai", "clear", "fail"].map((pose) => {
+            const count = countCustomPippidonFrames(pose);
+            const label = `pippidon${pose} (0–6 PNGs)`;
+            const status = count > 0 ? `${count} custom frame${count === 1 ? "" : "s"}` : "Neutral placeholder";
+            return makeUploadSlot(label, status, {
+              multiple: true,
+              slotKey: `pippidon.${pose}`,
+              hasCustom: count > 0,
+              onFiles: async (files) => {
+                const sorted = [...files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })).slice(0, 7);
+                const imp = ensureCustomUploadImport();
+                clearCustomPippidonPose(pose);
+                for (let i = 0; i < sorted.length; i++) {
+                  const bytes = new Uint8Array(await sorted[i].arrayBuffer());
+                  const key = `pippidon${pose}${i}@2x.png`;
+                  imp.files.set(key, bytes);
+                  state.sources.set(key, CUSTOM_UPLOAD_IMPORT_ID);
+                }
+                t.enabled = true;
+                t.includePippidon = true;
+                syncModeCompat(state.modes);
+                await rebuildAssets(["modes"]);
+                renderTabControls();
+              },
+              onClear: async () => {
+                clearCustomPippidonPose(pose);
+                await rebuildAssets(["modes"]);
+                renderTabControls();
+              },
+            });
+          }),
+          colorRow("Placeholder Body Color", t.pippidonBodyColor, (v) => { t.pippidonBodyColor = v; }, "taiko.pippidonBodyColor"),
+          colorRow("Placeholder Accent Color", t.pippidonAccentColor, (v) => { t.pippidonAccentColor = v; }, "taiko.pippidonAccentColor"),
           modeRange("Pippidon Scale", t.pippidonScale, 0.7, 1.35, 0.05, (v) => { t.pippidonScale = v; }, "taiko.pippidonScale"),
         ]),
       );
@@ -376,24 +407,52 @@ function renderTabControls() {
         group("Catch Export", [
           checkRow("Include osu!catch sprites + INI", c.enabled, (v) => { c.enabled = v; }, "catch.enabled"),
         ]),
-        group("Fruit Colors", [
+        group("Fruit Colors & Overlays", [
           colorRow("Apple Color", c.appleColor, (v) => { c.appleColor = v; }, "catch.appleColor"),
           colorRow("Pear Color", c.pearColor, (v) => { c.pearColor = v; }, "catch.pearColor"),
           colorRow("Grapes Color", c.grapesColor, (v) => { c.grapesColor = v; }, "catch.grapesColor"),
           colorRow("Orange Color", c.orangeColor, (v) => { c.orangeColor = v; }, "catch.orangeColor"),
+          colorRow("Bananas Color", c.bananasColor || "#ffe066", (v) => { c.bananasColor = v; }, "catch.bananasColor"),
           colorRow("Drop Color", c.dropColor, (v) => { c.dropColor = v; }, "catch.dropColor"),
           modeRange("Rim Width (px)", c.rimWidth, 4, 34, 1, (v) => { c.rimWidth = v; }, "catch.rimWidth"),
           modeRange("Glow Strength", c.glowStrength, 0, 1, 0.05, (v) => { c.glowStrength = v; }, "catch.glowStrength"),
         ]),
-        group("HyperDash & Catcher", [
+        group("HyperDash & Catcher (306px SD Hitbox)", [
           colorRow("HyperDash Color", c.hyperDashColor, (v) => { c.hyperDashColor = v; }, "catch.hyperDashColor"),
           modeRange("HyperDash Glow", c.hyperDashGlow, 0, 1, 0.05, (v) => { c.hyperDashGlow = v; }, "catch.hyperDashGlow"),
           colorRow("Catcher Color", c.catcherColor, (v) => { c.catcherColor = v; }, "catch.catcherColor"),
-          modeRange("Catcher Width (px)", c.catcherWidth, 140, 300, 4, (v) => { c.catcherWidth = v; }, "catch.catcherWidth"),
           colorRow("Catcher Body Color", c.catcherBodyColor, (v) => { c.catcherBodyColor = v; }, "catch.catcherBodyColor"),
           colorRow("Catcher Accent Color", c.catcherAccentColor, (v) => { c.catcherAccentColor = v; }, "catch.catcherAccentColor"),
           modeRange("Catcher Scale", c.catcherScale, 0.7, 1.35, 0.05, (v) => { c.catcherScale = v; }, "catch.catcherScale"),
           colorRow("Rail Color", c.railColor, (v) => { c.railColor = v; }, "catch.railColor"),
+          ...["idle", "kiai", "fail"].map((pose) => {
+            const key2x = `fruit-catcher-${pose}@2x.png`;
+            const hasCustom = state.sources.get(key2x) === CUSTOM_UPLOAD_IMPORT_ID
+              || state.sources.get(`fruit-catcher-${pose}.png`) === CUSTOM_UPLOAD_IMPORT_ID;
+            return makeUploadSlot(`fruit-catcher-${pose} (PNG)`, hasCustom ? "Custom uploaded" : "Minimal plate (612×260 @2x)", {
+              multiple: false,
+              slotKey: `catcher.${pose}`,
+              hasCustom,
+              onFiles: async (files) => {
+                const file = files[0];
+                if (!file) return;
+                const imp = ensureCustomUploadImport();
+                clearCustomCatcherPose(pose);
+                const bytes = new Uint8Array(await file.arrayBuffer());
+                imp.files.set(key2x, bytes);
+                state.sources.set(key2x, CUSTOM_UPLOAD_IMPORT_ID);
+                c.enabled = true;
+                syncModeCompat(state.modes);
+                await rebuildAssets(["modes"]);
+                renderTabControls();
+              },
+              onClear: async () => {
+                clearCustomCatcherPose(pose);
+                await rebuildAssets(["modes"]);
+                renderTabControls();
+              },
+            });
+          }),
         ]),
       );
     } else if (activeTab === "mania") {
@@ -450,6 +509,95 @@ function activateTab(tab) {
   if (tab === "taiko" || tab === "catch" || tab === "mania") {
     setStageMode(tab);
   }
+}
+
+const CUSTOM_UPLOAD_IMPORT_ID = "custom-uploads";
+
+function ensureCustomUploadImport() {
+  let imp = state.imports.find((i) => i.id === CUSTOM_UPLOAD_IMPORT_ID);
+  if (!imp) {
+    imp = {
+      id: CUSTOM_UPLOAD_IMPORT_ID,
+      name: "Custom Uploads",
+      author: state.meta.author || "User",
+      files: new Map(),
+      ini: new Map(),
+      provenance: new Map(),
+    };
+    state.imports.push(imp);
+  }
+  return imp;
+}
+
+function countCustomPippidonFrames(pose) {
+  let n = 0;
+  for (let i = 0; i <= 6; i++) {
+    if (state.sources.get(`pippidon${pose}${i}@2x.png`) === CUSTOM_UPLOAD_IMPORT_ID
+      || state.sources.get(`pippidon${pose}${i}.png`) === CUSTOM_UPLOAD_IMPORT_ID) n++;
+  }
+  return n;
+}
+
+function clearCustomPippidonPose(pose) {
+  const imp = state.imports.find((i) => i.id === CUSTOM_UPLOAD_IMPORT_ID);
+  for (let i = 0; i <= 6; i++) {
+    for (const suf of ["@2x.png", ".png"]) {
+      const k = `pippidon${pose}${i}${suf}`;
+      if (imp) imp.files.delete(k);
+      if (state.sources.get(k) === CUSTOM_UPLOAD_IMPORT_ID) state.sources.delete(k);
+    }
+  }
+}
+
+function clearCustomCatcherPose(pose) {
+  const imp = state.imports.find((i) => i.id === CUSTOM_UPLOAD_IMPORT_ID);
+  for (const suf of ["@2x.png", ".png"]) {
+    const k = `fruit-catcher-${pose}${suf}`;
+    if (imp) imp.files.delete(k);
+    if (state.sources.get(k) === CUSTOM_UPLOAD_IMPORT_ID) state.sources.delete(k);
+  }
+}
+
+function makeUploadSlot(label, statusText, { multiple = false, slotKey, onFiles, onClear, hasCustom }) {
+  const wrap = document.createElement("div");
+  wrap.className = "upload-slot";
+  const row = document.createElement("div");
+  row.className = "upload-slot-head";
+  const title = document.createElement("span");
+  title.className = "upload-slot-label";
+  title.textContent = label;
+  const badge = document.createElement("span");
+  badge.className = "upload-slot-status";
+  badge.textContent = statusText;
+  row.append(title, badge);
+
+  const actions = document.createElement("div");
+  actions.className = "upload-slot-actions";
+  const inp = document.createElement("input");
+  inp.type = "file";
+  inp.accept = "image/png";
+  if (multiple) inp.multiple = true;
+  if (slotKey) inp.dataset.uploadSlot = slotKey;
+  inp.className = "upload-slot-input";
+  inp.addEventListener("change", async () => {
+    const files = [...(inp.files || [])];
+    inp.value = "";
+    if (!files.length) return;
+    await onFiles(files);
+  });
+  actions.appendChild(inp);
+
+  if (hasCustom) {
+    const clearBtn = document.createElement("button");
+    clearBtn.type = "button";
+    clearBtn.className = "btn btn-small";
+    clearBtn.textContent = "Reset";
+    if (slotKey) clearBtn.dataset.uploadClear = slotKey;
+    clearBtn.addEventListener("click", () => onClear());
+    actions.appendChild(clearBtn);
+  }
+  wrap.append(row, actions);
+  return wrap;
 }
 
 function generatedSurfaceNames() {
@@ -771,6 +919,9 @@ function wireEvents() {
     if (parsed?.modes && !parsed.modes.catch) {
       merged.modes.catch.enabled = Boolean(parsed.modes.includeCatch);
       if (parsed.modes.catchHyperDash) merged.modes.catch.hyperDashColor = parsed.modes.catchHyperDash;
+    }
+    if (merged.modes?.catch && "catcherWidth" in merged.modes.catch) {
+      delete merged.modes.catch.catcherWidth;
     }
     if (parsed?.modes && !parsed.modes.mania) {
       merged.modes.mania.enabled = Boolean(parsed.modes.includeMania);

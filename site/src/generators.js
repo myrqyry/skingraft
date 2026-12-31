@@ -179,13 +179,13 @@ function computeModesKey(state) {
     c.pearColor || "",
     c.grapesColor || "",
     c.orangeColor || "",
+    c.bananasColor || "",
     c.dropColor || "",
     Number(c.rimWidth ?? 16),
     Number(c.glowStrength ?? 0.35),
     c.hyperDashColor || "",
     Number(c.hyperDashGlow ?? 0.6),
     c.catcherColor || "",
-    Number(c.catcherWidth ?? 248),
     c.catcherBodyColor || "",
     c.catcherAccentColor || "",
     Number(c.catcherScale ?? 1.0),
@@ -606,62 +606,135 @@ export async function generateSpriteCanvases(state, { dirtyGroups = "all", cache
       const noteScale = Number(taikoCfg.noteScale ?? 1.0);
       const bigNoteScale = Number(taikoCfg.bigNoteScale ?? 1.25);
       const railColor = taikoCfg.railColor || "#ff66aa";
+      const railRgb = hexToRgbTuple(railColor, state.colors);
 
-      const [thc, thcCtx] = makeCanvas(256, 256);
-      drawModeCircleBase(thcCtx, 256, [255, 255, 255], { scale: noteScale, borderWidth: rimWidth, glowOpacity: glowStrength });
+      // Taiko hit circles: 236x236 @2x (118x118 SD)
+      const [thc, thcCtx] = makeCanvas(236, 236);
+      drawModeCircleBase(thcCtx, 236, [255, 255, 255], { scale: noteScale, borderWidth: rimWidth, glowOpacity: glowStrength });
       canvases.set("taikohitcircle", thc);
 
-      const [thco, thcoCtx] = makeCanvas(256, 256);
-      drawModeCircleOverlay(thcoCtx, 256, { scale: noteScale, borderWidth: rimWidth, rimColor });
+      const [thco, thcoCtx] = makeCanvas(236, 236);
+      drawModeCircleOverlay(thcoCtx, 236, { scale: noteScale, borderWidth: rimWidth, rimColor });
       canvases.set("taikohitcircleoverlay", thco);
 
-      const [tbc, tbcCtx] = makeCanvas(320, 320);
-      drawModeCircleBase(tbcCtx, 320, [255, 255, 255], { scale: bigNoteScale * 0.85, borderWidth: rimWidth, glowOpacity: glowStrength });
+      const [tbc, tbcCtx] = makeCanvas(236, 236);
+      drawModeCircleBase(tbcCtx, 236, [255, 255, 255], { scale: Math.min(1.08, bigNoteScale * 0.85), borderWidth: rimWidth, glowOpacity: glowStrength });
       canvases.set("taikobigcircle", tbc);
 
-      const [tbco, tbcoCtx] = makeCanvas(320, 320);
-      drawModeCircleOverlay(tbcoCtx, 320, { scale: bigNoteScale * 0.85, borderWidth: rimWidth, rimColor });
+      const [tbco, tbcoCtx] = makeCanvas(236, 236);
+      drawModeCircleOverlay(tbcoCtx, 236, { scale: Math.min(1.08, bigNoteScale * 0.85), borderWidth: rimWidth, rimColor });
       canvases.set("taikobigcircleoverlay", tbco);
 
-      const [tdi, tdiCtx] = makeCanvas(220, 220);
-      drawModeCircleBase(tdiCtx, 220, drumInnerRgb, { scale: 1.0, borderWidth: Math.max(4, rimWidth * 0.7), glowOpacity: glowStrength });
-      tdiCtx.strokeStyle = rimColor;
-      tdiCtx.globalAlpha = 0.65;
-      tdiCtx.lineWidth = Math.max(2, rimWidth * 0.3);
+      // Mirrored drum halves: 180x400 @2x (90x200 SD) — rounded edge on left, flat cut on right
+      const [tdi, tdiCtx] = makeCanvas(180, 400);
+      tdiCtx.save();
       tdiCtx.beginPath();
-      tdiCtx.arc(110, 110, 62, 0, Math.PI * 2);
+      tdiCtx.arc(180, 200, 126, Math.PI * 0.5, Math.PI * 1.5);
+      tdiCtx.closePath();
+      const tdiGrad = tdiCtx.createRadialGradient(180, 200, 20, 180, 200, 126);
+      tdiGrad.addColorStop(0, `rgba(${drumInnerRgb[0]},${drumInnerRgb[1]},${drumInnerRgb[2]},0.95)`);
+      tdiGrad.addColorStop(1, `rgba(${Math.round(drumInnerRgb[0] * 0.72)},${Math.round(drumInnerRgb[1] * 0.72)},${Math.round(drumInnerRgb[2] * 0.72)},0.98)`);
+      tdiCtx.fillStyle = tdiGrad;
+      tdiCtx.fill();
+      tdiCtx.strokeStyle = rimColor;
+      tdiCtx.lineWidth = Math.max(4, rimWidth * 0.55);
       tdiCtx.stroke();
-      tdiCtx.globalAlpha = 1;
+      tdiCtx.restore();
       canvases.set("taiko-drum-inner", tdi);
 
-      const [tdo, tdoCtx] = makeCanvas(220, 220);
-      drawModeCircleBase(tdoCtx, 220, drumOuterRgb, { scale: 1.0, borderWidth: rimWidth, glowOpacity: glowStrength });
-      drawModeCircleOverlay(tdoCtx, 220, { scale: 1.0, borderWidth: rimWidth, rimColor });
+      const [tdo, tdoCtx] = makeCanvas(180, 400);
+      tdoCtx.save();
+      tdoCtx.beginPath();
+      tdoCtx.arc(180, 200, 158, Math.PI * 0.5, Math.PI * 1.5);
+      tdoCtx.lineTo(180, 74);
+      tdoCtx.arc(180, 200, 126, Math.PI * 1.5, Math.PI * 0.5, true);
+      tdoCtx.closePath();
+      tdoCtx.fillStyle = `rgba(${drumOuterRgb[0]},${drumOuterRgb[1]},${drumOuterRgb[2]},0.92)`;
+      tdoCtx.fill();
+      tdoCtx.strokeStyle = rimColor;
+      tdoCtx.lineWidth = Math.max(4, rimWidth * 0.45);
+      tdoCtx.stroke();
+      tdoCtx.restore();
       canvases.set("taiko-drum-outer", tdo);
 
-      const [tbl, tblCtx] = makeCanvas(240, 240);
+      // taiko-bar-left: 362x400 @2x (181x200 SD)
+      const [tbl, tblCtx] = makeCanvas(362, 400);
       tblCtx.fillStyle = state.hud.bgColor || "#141824";
-      tblCtx.fillRect(0, 0, 240, 240);
+      tblCtx.fillRect(0, 0, 362, 400);
       tblCtx.fillStyle = railColor;
-      tblCtx.fillRect(0, 0, 240, 8);
-      tblCtx.fillRect(0, 232, 240, 8);
-      tblCtx.strokeStyle = "rgba(255,255,255,0.18)";
+      tblCtx.fillRect(0, 0, 362, 12);
+      tblCtx.fillRect(0, 388, 362, 12);
+      tblCtx.strokeStyle = "rgba(255,255,255,0.16)";
       tblCtx.lineWidth = 4;
       tblCtx.beginPath();
-      tblCtx.arc(160, 120, 72, 0, Math.PI * 2);
+      tblCtx.arc(210, 200, 122, 0, Math.PI * 2);
       tblCtx.stroke();
       canvases.set("taiko-bar-left", tbl);
 
-      const [tbr, tbrCtx] = makeCanvas(128, 240);
+      // taiko-bar-right: 2048x400 @2x (1024x200 SD)
+      const [tbr, tbrCtx] = makeCanvas(2048, 400);
       tbrCtx.fillStyle = "rgba(10,13,22,0.88)";
-      tbrCtx.fillRect(0, 0, 128, 240);
+      tbrCtx.fillRect(0, 0, 2048, 400);
       tbrCtx.fillStyle = railColor;
-      tbrCtx.globalAlpha = 0.65;
-      tbrCtx.fillRect(0, 0, 128, 5);
-      tbrCtx.fillRect(0, 235, 128, 5);
+      tbrCtx.globalAlpha = 0.72;
+      tbrCtx.fillRect(0, 0, 2048, 10);
+      tbrCtx.fillRect(0, 390, 2048, 10);
       tbrCtx.globalAlpha = 1;
       canvases.set("taiko-bar-right", tbr);
 
+      // taiko-bar-right-glow: 2048x400 @2x (1024x200 SD)
+      const [tbrg, tbrgCtx] = makeCanvas(2048, 400);
+      const tbrgGrad = tbrgCtx.createLinearGradient(0, 0, 0, 400);
+      tbrgGrad.addColorStop(0, `rgba(${railRgb[0]},${railRgb[1]},${railRgb[2]},${Math.min(0.65, Math.max(0.18, glowStrength * 0.85))})`);
+      tbrgGrad.addColorStop(0.5, `rgba(${railRgb[0]},${railRgb[1]},${railRgb[2]},0.06)`);
+      tbrgGrad.addColorStop(1, `rgba(${railRgb[0]},${railRgb[1]},${railRgb[2]},${Math.min(0.65, Math.max(0.18, glowStrength * 0.85))})`);
+      tbrgCtx.fillStyle = tbrgGrad;
+      tbrgCtx.fillRect(0, 0, 2048, 400);
+      tbrgCtx.fillStyle = `rgba(${donRgb[0]},${donRgb[1]},${donRgb[2]},${Math.min(0.9, glowStrength + 0.25)})`;
+      tbrgCtx.fillRect(0, 0, 2048, 14);
+      tbrgCtx.fillRect(0, 386, 2048, 14);
+      canvases.set("taiko-bar-right-glow", tbrg);
+
+      // taiko-roll-middle: 4x512 @2x (2x256 SD)
+      const [trm, trmCtx] = makeCanvas(4, 512);
+      const rollGrad = trmCtx.createLinearGradient(0, 88, 0, 424);
+      rollGrad.addColorStop(0, "#ffe066");
+      rollGrad.addColorStop(0.5, "#f5b82e");
+      rollGrad.addColorStop(1, "#e09f1f");
+      trmCtx.fillStyle = rollGrad;
+      trmCtx.fillRect(0, 96, 4, 320);
+      trmCtx.fillStyle = rimColor;
+      trmCtx.fillRect(0, 88, 4, 16);
+      trmCtx.fillRect(0, 408, 4, 16);
+      canvases.set("taiko-roll-middle", trm);
+
+      // taiko-roll-end: 256x512 @2x (128x256 SD) — right half of circle
+      const [tre, treCtx] = makeCanvas(256, 512);
+      treCtx.save();
+      treCtx.beginPath();
+      treCtx.arc(0, 256, 168, -Math.PI * 0.5, Math.PI * 0.5);
+      treCtx.closePath();
+      const treGrad = treCtx.createLinearGradient(0, 88, 0, 424);
+      treGrad.addColorStop(0, "#ffe066");
+      treGrad.addColorStop(0.5, "#f5b82e");
+      treGrad.addColorStop(1, "#e09f1f");
+      treCtx.fillStyle = treGrad;
+      treCtx.fill();
+      treCtx.strokeStyle = rimColor;
+      treCtx.lineWidth = 16;
+      treCtx.beginPath();
+      treCtx.arc(0, 256, 160, -Math.PI * 0.5, Math.PI * 0.5);
+      treCtx.stroke();
+      treCtx.restore();
+      canvases.set("taiko-roll-end", tre);
+
+      // taiko-barline: 8x350 @2x (4x175 SD)
+      const [tbln, tblnCtx] = makeCanvas(8, 350);
+      tblnCtx.fillStyle = "rgba(255,255,255,0.68)";
+      tblnCtx.fillRect(2, 0, 4, 350);
+      canvases.set("taiko-barline", tbln);
+
+      // taiko-glow: 256x256 @2x (128x128 SD)
       const [tgw, tgwCtx] = makeCanvas(256, 256);
       const tgg = tgwCtx.createRadialGradient(128, 128, 20, 128, 128, 124);
       tgg.addColorStop(0, `rgba(${donRgb[0]},${donRgb[1]},${donRgb[2]},${Math.min(1, glowStrength)})`);
@@ -670,347 +743,94 @@ export async function generateSpriteCanvases(state, { dirtyGroups = "all", cache
       tgwCtx.fillRect(0, 0, 256, 256);
       canvases.set("taiko-glow", tgw);
 
-      // Pippidon-inspired original procedural mascot sprites
+      // Pippidon mascot frames (BottomLeft anchor, 0..6 per pose)
       const includePippidon = taikoCfg.includePippidon !== undefined ? Boolean(taikoCfg.includePippidon) : true;
       if (includePippidon) {
         const bodyRgb = hexToRgbTuple(taikoCfg.pippidonBodyColor || taikoCfg.donColor || "#ff66aa", state.colors);
         const accentRgb = hexToRgbTuple(taikoCfg.pippidonAccentColor || taikoCfg.katColor || "#58c4ff", state.colors);
         const pScale = Math.max(0.65, Math.min(1.4, Number(taikoCfg.pippidonScale ?? 1.0)));
-        const outlineW = Math.max(3, Math.min(10, Math.round(rimWidth * 0.36)));
-        const bodyHex = `rgb(${bodyRgb[0]},${bodyRgb[1]},${bodyRgb[2]})`;
-        const accentHex = `rgb(${accentRgb[0]},${accentRgb[1]},${accentRgb[2]})`;
 
-        const drawSparkle = (c, x, y, r, color) => {
-          c.save();
-          c.fillStyle = color;
-          c.beginPath();
-          c.moveTo(x, y - r);
-          c.quadraticCurveTo(x + r * 0.18, y - r * 0.18, x + r, y);
-          c.quadraticCurveTo(x + r * 0.18, y + r * 0.18, x, y + r);
-          c.quadraticCurveTo(x - r * 0.18, y + r * 0.18, x - r, y);
-          c.quadraticCurveTo(x - r * 0.18, y - r * 0.18, x, y - r);
-          c.closePath();
-          c.fill();
-          c.restore();
-        };
-
-        const drawBachi = (c, x, y, angle, tipColor) => {
-          c.save();
-          c.translate(x, y);
-          c.rotate(angle);
-          c.fillStyle = "#f7ead6";
-          c.strokeStyle = "#181d2c";
-          c.lineWidth = Math.max(2, outlineW * 0.55);
-          c.beginPath();
-          c.roundRect(-5, -46, 10, 52, 5);
-          c.fill();
-          c.stroke();
-          c.fillStyle = tipColor;
-          c.beginPath();
-          c.roundRect(-5, -46, 10, 14, [5, 5, 2, 2]);
-          c.fill();
-          c.restore();
-        };
-
-        const drawPippidon = (name, pose) => {
+        const drawPippidonPlaceholder = (pose, frameIdx) => {
           const [pc, pCtx] = makeCanvas(256, 256);
           const isKiai = pose === "kiai";
           const isClear = pose === "clear";
           const isFail = pose === "fail";
+          const tPhase = frameIdx / 6;
+          const bob = isKiai ? Math.sin(tPhase * Math.PI) * 14 : isClear ? Math.sin(tPhase * Math.PI) * 8 : isFail ? -tPhase * 4 : Math.sin(tPhase * Math.PI) * 5;
+          const baseRgb = isFail ? [140, 152, 180] : isKiai ? accentRgb : bodyRgb;
+          const baseHex = `rgb(${baseRgb[0]},${baseRgb[1]},${baseRgb[2]})`;
 
-          // Soft ambient halo matching accent / glowStrength
-          const haloAlpha = isKiai
-            ? Math.min(0.95, glowStrength * 1.15 + 0.18)
-            : isClear
-              ? Math.min(0.8, glowStrength * 0.9 + 0.08)
-              : isFail
-                ? Math.min(0.35, glowStrength * 0.45)
-                : Math.min(0.6, glowStrength * 0.75);
-          if (haloAlpha > 0.02) {
-            const hRgb = isKiai ? accentRgb : isFail ? [120, 138, 175] : bodyRgb;
-            const hg = pCtx.createRadialGradient(128, 144, 18, 128, 144, 118);
-            hg.addColorStop(0, `rgba(${hRgb[0]},${hRgb[1]},${hRgb[2]},${haloAlpha})`);
+          pCtx.save();
+          // Grounded BottomLeft neutral silhouette frame
+          pCtx.translate(128, 240);
+          pCtx.scale(pScale, pScale);
+          pCtx.translate(-128, -240 - bob);
+
+          // Subtle ambient glow
+          if (glowStrength > 0.02) {
+            const hg = pCtx.createRadialGradient(128, 160, 16, 128, 160, 108);
+            hg.addColorStop(0, `rgba(${baseRgb[0]},${baseRgb[1]},${baseRgb[2]},${Math.min(0.45, glowStrength * (isKiai ? 0.85 : 0.45))})`);
             hg.addColorStop(1, "rgba(0,0,0,0)");
             pCtx.fillStyle = hg;
             pCtx.fillRect(0, 0, 256, 256);
           }
 
-          pCtx.save();
-          // Grounded scale around bottom center
-          pCtx.translate(128, 224);
-          pCtx.scale(pScale, pScale);
-          if (isFail) pCtx.rotate(-0.07);
-          pCtx.translate(-128, -224);
-
-          const headY = isKiai ? 124 : isFail ? 142 : 132;
-          const bodyY = isKiai ? 186 : isFail ? 196 : 190;
-
-          // Tiny feet
-          pCtx.fillStyle = accentHex;
-          pCtx.strokeStyle = rimColor;
-          pCtx.lineWidth = Math.max(2, outlineW * 0.7);
+          // Neutral rounded mascot-frame card / default silhouette
+          pCtx.fillStyle = `rgba(${baseRgb[0]},${baseRgb[1]},${baseRgb[2]},0.16)`;
+          pCtx.strokeStyle = `rgba(${baseRgb[0]},${baseRgb[1]},${baseRgb[2]},0.85)`;
+          pCtx.lineWidth = 4;
+          pCtx.setLineDash([12, 8]);
           pCtx.beginPath();
-          pCtx.ellipse(104, 218, 15, 9, -0.15, 0, Math.PI * 2);
+          pCtx.roundRect(42, 48, 172, 190, 26);
           pCtx.fill();
           pCtx.stroke();
+          pCtx.setLineDash([]);
+
+          // Minimal silhouette pedestal / figure emblem
+          pCtx.fillStyle = baseHex;
+          pCtx.globalAlpha = isFail ? 0.45 : 0.72;
           pCtx.beginPath();
-          pCtx.ellipse(152, 218, 15, 9, 0.15, 0, Math.PI * 2);
+          pCtx.arc(128, 118, 30, 0, Math.PI * 2);
           pCtx.fill();
-          pCtx.stroke();
-
-          // Round drum-like body
-          pCtx.fillStyle = bodyHex;
-          pCtx.strokeStyle = rimColor;
-          pCtx.lineWidth = outlineW;
           pCtx.beginPath();
-          pCtx.ellipse(128, bodyY, 46, isFail ? 34 : 38, 0, 0, Math.PI * 2);
+          pCtx.roundRect(88, 156, 80, 56, 22);
           pCtx.fill();
-          pCtx.stroke();
+          pCtx.globalAlpha = 1;
 
-          // Belly cream patch with accent chevron
-          pCtx.fillStyle = "rgba(255,250,245,0.92)";
+          // Pose label badge
+          pCtx.fillStyle = "rgba(10,13,22,0.78)";
           pCtx.beginPath();
-          pCtx.ellipse(128, bodyY + 4, 28, 22, 0, 0, Math.PI * 2);
+          pCtx.roundRect(62, 200, 132, 26, 8);
           pCtx.fill();
-          pCtx.fillStyle = accentHex;
-          pCtx.beginPath();
-          pCtx.roundRect(114, bodyY - 12, 28, 8, 4);
-          pCtx.fill();
-
-          // Arms + bachi drumsticks by pose
-          if (isKiai) {
-            drawBachi(pCtx, 66, 118, -0.65, accentHex);
-            drawBachi(pCtx, 190, 118, 0.65, accentHex);
-            pCtx.strokeStyle = rimColor;
-            pCtx.lineWidth = 18;
-            pCtx.lineCap = "round";
-            pCtx.beginPath();
-            pCtx.moveTo(92, 168);
-            pCtx.lineTo(68, 128);
-            pCtx.moveTo(164, 168);
-            pCtx.lineTo(188, 128);
-            pCtx.stroke();
-            pCtx.strokeStyle = bodyHex;
-            pCtx.lineWidth = 11;
-            pCtx.stroke();
-          } else if (isClear) {
-            drawBachi(pCtx, 74, 126, -0.45, bodyHex);
-            drawBachi(pCtx, 184, 134, 0.72, accentHex);
-            pCtx.strokeStyle = rimColor;
-            pCtx.lineWidth = 17;
-            pCtx.lineCap = "round";
-            pCtx.beginPath();
-            pCtx.moveTo(92, 174);
-            pCtx.lineTo(74, 136);
-            pCtx.moveTo(164, 174);
-            pCtx.lineTo(186, 144);
-            pCtx.stroke();
-            pCtx.strokeStyle = bodyHex;
-            pCtx.lineWidth = 10;
-            pCtx.stroke();
-          } else if (isFail) {
-            drawBachi(pCtx, 72, 198, -1.25, "#8b98b8");
-            drawBachi(pCtx, 186, 200, 1.32, "#8b98b8");
-            pCtx.strokeStyle = rimColor;
-            pCtx.lineWidth = 16;
-            pCtx.lineCap = "round";
-            pCtx.beginPath();
-            pCtx.moveTo(90, 186);
-            pCtx.lineTo(76, 204);
-            pCtx.moveTo(166, 186);
-            pCtx.lineTo(180, 204);
-            pCtx.stroke();
-            pCtx.strokeStyle = bodyHex;
-            pCtx.lineWidth = 9;
-            pCtx.stroke();
-          } else {
-            // idle
-            drawBachi(pCtx, 74, 152, -0.35, accentHex);
-            drawBachi(pCtx, 182, 152, 0.35, accentHex);
-            pCtx.strokeStyle = rimColor;
-            pCtx.lineWidth = 17;
-            pCtx.lineCap = "round";
-            pCtx.beginPath();
-            pCtx.moveTo(90, 176);
-            pCtx.lineTo(76, 162);
-            pCtx.moveTo(166, 176);
-            pCtx.lineTo(180, 162);
-            pCtx.stroke();
-            pCtx.strokeStyle = bodyHex;
-            pCtx.lineWidth = 10;
-            pCtx.stroke();
-          }
-
-          // Ears (cat-like rounded triangles)
-          const earDrop = isFail ? 16 : 0;
-          const drawEar = (side) => {
-            pCtx.save();
-            pCtx.translate(128 + side * 42, headY - 38 + earDrop);
-            pCtx.rotate(side * (isFail ? 0.55 : isKiai ? 0.22 : 0.32));
-            pCtx.fillStyle = bodyHex;
-            pCtx.strokeStyle = rimColor;
-            pCtx.lineWidth = outlineW;
-            pCtx.beginPath();
-            pCtx.moveTo(-22, 18);
-            pCtx.quadraticCurveTo(0, -34, 22, 18);
-            pCtx.closePath();
-            pCtx.fill();
-            pCtx.stroke();
-            pCtx.fillStyle = accentHex;
-            pCtx.beginPath();
-            pCtx.moveTo(-11, 14);
-            pCtx.quadraticCurveTo(0, -14, 11, 14);
-            pCtx.closePath();
-            pCtx.fill();
-            pCtx.restore();
-          };
-          drawEar(-1);
-          drawEar(1);
-
-          // Head
-          pCtx.fillStyle = bodyHex;
-          pCtx.strokeStyle = rimColor;
-          pCtx.lineWidth = outlineW;
-          pCtx.beginPath();
-          pCtx.ellipse(128, headY, 62, 52, 0, 0, Math.PI * 2);
-          pCtx.fill();
-          pCtx.stroke();
-
-          // Cream face plate
-          const faceGrad = pCtx.createLinearGradient(0, headY - 34, 0, headY + 38);
-          faceGrad.addColorStop(0, "#ffffff");
-          faceGrad.addColorStop(1, "#fff1f6");
-          pCtx.fillStyle = faceGrad;
-          pCtx.beginPath();
-          pCtx.ellipse(128, headY + 6, 48, 38, 0, 0, Math.PI * 2);
-          pCtx.fill();
-
-          // Hachimaki / headband ribbon
-          pCtx.strokeStyle = accentHex;
-          pCtx.lineWidth = 10;
-          pCtx.lineCap = "round";
-          pCtx.beginPath();
-          pCtx.moveTo(74, headY - 26);
-          pCtx.quadraticCurveTo(128, headY - 40, 182, headY - 26);
-          pCtx.stroke();
-          pCtx.fillStyle = rimColor;
-          pCtx.beginPath();
-          pCtx.arc(128, headY - 33, 7, 0, Math.PI * 2);
-          pCtx.fill();
-
-          // Blush cheeks
-          pCtx.fillStyle = isKiai
-            ? `rgba(${accentRgb[0]},${accentRgb[1]},${accentRgb[2]},0.6)`
-            : isFail
-              ? "rgba(130,150,190,0.32)"
-              : `rgba(${bodyRgb[0]},${bodyRgb[1]},${bodyRgb[2]},0.38)`;
-          pCtx.beginPath();
-          pCtx.ellipse(98, headY + 18, isKiai ? 12 : 9, 6, 0, 0, Math.PI * 2);
-          pCtx.ellipse(158, headY + 18, isKiai ? 12 : 9, 6, 0, 0, Math.PI * 2);
-          pCtx.fill();
-
-          // Eyes & mouth per state
-          pCtx.strokeStyle = "#181d2c";
-          pCtx.fillStyle = "#181d2c";
-          pCtx.lineWidth = 5;
-          pCtx.lineCap = "round";
-          pCtx.lineJoin = "round";
-
-          if (isKiai) {
-            drawSparkle(pCtx, 108, headY + 2, 12, "#181d2c");
-            drawSparkle(pCtx, 148, headY + 2, 12, "#181d2c");
-            drawSparkle(pCtx, 108, headY + 2, 6, accentHex);
-            drawSparkle(pCtx, 148, headY + 2, 6, accentHex);
-            // Big happy open grin
-            pCtx.fillStyle = "#ff5b87";
-            pCtx.beginPath();
-            pCtx.arc(128, headY + 17, 13, 0, Math.PI);
-            pCtx.closePath();
-            pCtx.fill();
-            pCtx.stroke();
-          } else if (isClear) {
-            // Happy ^ ^ arcs
-            pCtx.beginPath();
-            pCtx.arc(108, headY + 8, 10, Math.PI * 1.15, Math.PI * 1.85);
-            pCtx.stroke();
-            pCtx.beginPath();
-            pCtx.arc(148, headY + 8, 10, Math.PI * 1.15, Math.PI * 1.85);
-            pCtx.stroke();
-            // Cheerful smile
-            pCtx.beginPath();
-            pCtx.arc(128, headY + 16, 11, 0.15 * Math.PI, 0.85 * Math.PI);
-            pCtx.stroke();
-          } else if (isFail) {
-            // Dizzy X eyes
-            const drawX = (ex, ey) => {
-              pCtx.beginPath();
-              pCtx.moveTo(ex - 7, ey - 7);
-              pCtx.lineTo(ex + 7, ey + 7);
-              pCtx.moveTo(ex + 7, ey - 7);
-              pCtx.lineTo(ex - 7, ey + 7);
-              pCtx.stroke();
-            };
-            drawX(108, headY + 4);
-            drawX(148, headY + 4);
-            // Wavy mouth
-            pCtx.beginPath();
-            pCtx.moveTo(114, headY + 24);
-            pCtx.quadraticCurveTo(121, headY + 18, 128, headY + 24);
-            pCtx.quadraticCurveTo(135, headY + 30, 142, headY + 24);
-            pCtx.stroke();
-            // Blue sweatdrop
-            pCtx.fillStyle = "#58c4ff";
-            pCtx.strokeStyle = "#ffffff";
-            pCtx.lineWidth = 2.5;
-            pCtx.beginPath();
-            pCtx.moveTo(168, headY - 18);
-            pCtx.quadraticCurveTo(179, headY - 2, 168, headY + 4);
-            pCtx.quadraticCurveTo(157, headY - 2, 168, headY - 18);
-            pCtx.fill();
-            pCtx.stroke();
-          } else {
-            // Friendly shiny eyes
-            pCtx.beginPath();
-            pCtx.ellipse(108, headY + 3, 7, 9, 0, 0, Math.PI * 2);
-            pCtx.ellipse(148, headY + 3, 7, 9, 0, 0, Math.PI * 2);
-            pCtx.fill();
-            pCtx.fillStyle = "#ffffff";
-            pCtx.beginPath();
-            pCtx.arc(106, headY - 1, 2.8, 0, Math.PI * 2);
-            pCtx.arc(146, headY - 1, 2.8, 0, Math.PI * 2);
-            pCtx.fill();
-            // Gentle cat-like smile
-            pCtx.beginPath();
-            pCtx.moveTo(119, headY + 18);
-            pCtx.quadraticCurveTo(124, headY + 24, 128, headY + 18);
-            pCtx.quadraticCurveTo(132, headY + 24, 137, headY + 18);
-            pCtx.stroke();
-          }
-
-          // Floating celebration sparkles for kiai / clear
-          if (isKiai) {
-            drawSparkle(pCtx, 44, 72, 13, accentHex);
-            drawSparkle(pCtx, 212, 68, 15, rimColor);
-            drawSparkle(pCtx, 56, 178, 8, rimColor);
-            drawSparkle(pCtx, 206, 170, 9, accentHex);
-          } else if (isClear) {
-            drawSparkle(pCtx, 48, 82, 10, "#ffce6b");
-            drawSparkle(pCtx, 208, 84, 11, accentHex);
-            pCtx.fillStyle = bodyHex;
-            pCtx.beginPath();
-            pCtx.arc(62, 58, 4, 0, Math.PI * 2);
-            pCtx.arc(194, 54, 4, 0, Math.PI * 2);
-            pCtx.fill();
-          }
-
+          pCtx.fillStyle = "#eef1f8";
+          pCtx.font = "700 13px ui-monospace, monospace";
+          pCtx.textAlign = "center";
+          pCtx.textBaseline = "middle";
+          pCtx.fillText(`${pose.toUpperCase()} #${frameIdx}`, 128, 213);
           pCtx.restore();
-          canvases.set(name, pc);
+          return pc;
         };
 
-        drawPippidon("pippidonidle0", "idle");
-        drawPippidon("pippidonkiai0", "kiai");
-        drawPippidon("pippidonclear0", "clear");
-        drawPippidon("pippidonfail0", "fail");
+        for (const pose of ["idle", "kiai", "clear", "fail"]) {
+          const customIndices = [];
+          for (let i = 0; i <= 6; i++) {
+            const k2x = `pippidon${pose}${i}@2x.png`;
+            const k1x = `pippidon${pose}${i}.png`;
+            if (resolveImportedBytes(state, k2x) || resolveImportedBytes(state, k1x)) {
+              customIndices.push(i);
+            }
+          }
+          if (customIndices.length > 0) {
+            for (const i of customIndices) {
+              const [blankFrame] = makeCanvas(256, 256);
+              canvases.set(`pippidon${pose}${i}`, blankFrame);
+            }
+          } else {
+            for (let i = 0; i <= 6; i++) {
+              canvases.set(`pippidon${pose}${i}`, drawPippidonPlaceholder(pose, i));
+            }
+          }
+        }
       }
     }
 
@@ -1022,25 +842,66 @@ export async function generateSpriteCanvases(state, { dirtyGroups = "all", cache
       const cHyperColor = catchCfg.hyperDashColor || modes.catchHyperDash || "#ff4466";
       const cHyperGlow = Number(catchCfg.hyperDashGlow ?? 0.6);
       const cCatcherColor = catchCfg.catcherColor || "#58c4ff";
-      const cCatcherWidth = Math.max(140, Math.min(300, Number(catchCfg.catcherWidth ?? 248)));
 
-      const drawFruit = (name, hex, stemHex) => {
+      // Paired fruit base + overlay at 256x256 @2x (128x128 SD)
+      // HyperDash outlines render from the fruit base, so keep rims/stems in the overlay.
+      const drawFruitPair = (name, hex, stemHex, shape = "circle") => {
         const rgb = hexToRgbTuple(hex, state.colors);
         const [fc, fCtx] = makeCanvas(256, 256);
-        drawModeCircleBase(fCtx, 256, rgb, { scale: 1.0, borderWidth: cRimWidth, glowOpacity: cGlow });
-        drawModeCircleOverlay(fCtx, 256, { scale: 1.0, borderWidth: cRimWidth, rimColor: "#ffffff" });
-        fCtx.save();
-        fCtx.fillStyle = stemHex;
-        fCtx.beginPath();
-        fCtx.ellipse(144, 40, 22, 10, -0.45, 0, Math.PI * 2);
-        fCtx.fill();
-        fCtx.restore();
+        const [fo, foCtx] = makeCanvas(256, 256);
+
+        if (shape === "bananas") {
+          // Crescent bunch silhouette for bananas base
+          fCtx.save();
+          if (cGlow > 0) {
+            const g = fCtx.createRadialGradient(128, 128, 36, 128, 128, 122);
+            g.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${Math.min(0.7, cGlow)})`);
+            g.addColorStop(1, "rgba(0,0,0,0)");
+            fCtx.fillStyle = g;
+            fCtx.fillRect(0, 0, 256, 256);
+          }
+          fCtx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${Math.max(0.78, state.circle.fillOpacity)})`;
+          fCtx.beginPath();
+          fCtx.arc(136, 122, 86, 0.25 * Math.PI, 1.38 * Math.PI);
+          fCtx.quadraticCurveTo(132, 134, 198, 182);
+          fCtx.closePath();
+          fCtx.fill();
+          fCtx.restore();
+
+          foCtx.save();
+          foCtx.strokeStyle = "#ffffff";
+          foCtx.lineWidth = Math.max(4, cRimWidth * 0.72);
+          foCtx.lineJoin = "round";
+          foCtx.beginPath();
+          foCtx.arc(136, 122, 86, 0.25 * Math.PI, 1.38 * Math.PI);
+          foCtx.quadraticCurveTo(132, 134, 198, 182);
+          foCtx.closePath();
+          foCtx.stroke();
+          foCtx.fillStyle = stemHex;
+          foCtx.beginPath();
+          foCtx.roundRect(72, 46, 20, 26, 6);
+          foCtx.fill();
+          foCtx.restore();
+        } else {
+          drawModeCircleBase(fCtx, 256, rgb, { scale: 1.0, borderWidth: cRimWidth, glowOpacity: cGlow });
+          drawModeCircleOverlay(foCtx, 256, { scale: 1.0, borderWidth: cRimWidth, rimColor: "#ffffff" });
+          foCtx.save();
+          foCtx.fillStyle = stemHex;
+          foCtx.beginPath();
+          foCtx.ellipse(144, 40, 22, 10, -0.45, 0, Math.PI * 2);
+          foCtx.fill();
+          foCtx.restore();
+        }
+
         canvases.set(name, fc);
+        canvases.set(`${name}-overlay`, fo);
       };
-      drawFruit("fruit-apple", catchCfg.appleColor || "#ff66aa", "#8ae9b4");
-      drawFruit("fruit-pear", catchCfg.pearColor || "#8ae9b4", "#56e39f");
-      drawFruit("fruit-grapes", catchCfg.grapesColor || "#a78bfa", "#c4b5fd");
-      drawFruit("fruit-orange", catchCfg.orangeColor || "#ffce6b", "#8ae9b4");
+
+      drawFruitPair("fruit-apple", catchCfg.appleColor || "#ff66aa", "#8ae9b4");
+      drawFruitPair("fruit-pear", catchCfg.pearColor || "#8ae9b4", "#56e39f");
+      drawFruitPair("fruit-grapes", catchCfg.grapesColor || "#a78bfa", "#c4b5fd");
+      drawFruitPair("fruit-orange", catchCfg.orangeColor || "#ffce6b", "#8ae9b4");
+      drawFruitPair("fruit-bananas", catchCfg.bananasColor || "#ffe066", "#d9a05b", "bananas");
 
       const dropRgb = hexToRgbTuple(catchCfg.dropColor || "#58c4ff", state.colors);
       const [dr, drCtx] = makeCanvas(128, 128);
@@ -1052,281 +913,88 @@ export async function generateSpriteCanvases(state, { dirtyGroups = "all", cache
       const cAccentColor = catchCfg.catcherAccentColor || "#ff66aa";
       const cScale = Math.max(0.7, Math.min(1.35, Number(catchCfg.catcherScale ?? 1.0)));
 
+      // Real osu!catch catcher spec: top-anchored, >= 306px SD width (612x260 @2x -> 306x130 SD)
       const drawCatcher = (name, plateHex, auraHex, glowAlpha, pose) => {
-        const [cc, cCtx] = makeCanvas(320, 320);
+        const W = 612;
+        const H = 260;
+        const [cc, cCtx] = makeCanvas(W, H);
         const plateRgb = hexToRgbTuple(plateHex, state.colors);
         const auraRgb = hexToRgbTuple(auraHex, state.colors);
         const bodyRgb = hexToRgbTuple(cBodyColor, state.colors);
         const accentRgb = hexToRgbTuple(cAccentColor, state.colors);
         const isKiai = pose === "kiai";
         const isFail = pose === "fail";
-        const plateOutline = Math.max(2, Math.min(10, Math.round(cRimWidth * 0.34)));
+        const plateOutline = Math.max(3, Math.min(12, Math.round(cRimWidth * 0.42)));
 
-        const bodyFill = `rgb(${bodyRgb[0]},${bodyRgb[1]},${bodyRgb[2]})`;
-        const accentFill = `rgb(${accentRgb[0]},${accentRgb[1]},${accentRgb[2]})`;
         const plateFill = `rgb(${plateRgb[0]},${plateRgb[1]},${plateRgb[2]})`;
         const auraFill = `rgb(${auraRgb[0]},${auraRgb[1]},${auraRgb[2]})`;
+        const bodyFill = `rgb(${bodyRgb[0]},${bodyRgb[1]},${bodyRgb[2]})`;
+        const accentFill = `rgb(${accentRgb[0]},${accentRgb[1]},${accentRgb[2]})`;
 
-        // Aura glow behind character & plate
+        // Soft aura behind top-anchored plate
         if (glowAlpha > 0) {
-          const g = cCtx.createRadialGradient(160, 146, 22, 160, 146, isKiai ? 156 : 136);
-          g.addColorStop(0, `rgba(${auraRgb[0]},${auraRgb[1]},${auraRgb[2]},${Math.min(1, isKiai ? glowAlpha * 1.15 : glowAlpha * 0.85)})`);
+          const g = cCtx.createRadialGradient(W / 2, 42, 40, W / 2, 54, isKiai ? 290 : 230);
+          g.addColorStop(0, `rgba(${auraRgb[0]},${auraRgb[1]},${auraRgb[2]},${Math.min(1, isKiai ? glowAlpha * 1.1 : glowAlpha * 0.72)})`);
           g.addColorStop(1, "rgba(0,0,0,0)");
           cCtx.fillStyle = g;
-          cCtx.fillRect(0, 0, 320, 320);
+          cCtx.fillRect(0, 0, W, H);
         }
 
-        // Kiai sparkle/energy rays behind catcher
-        if (isKiai) {
-          const drawStar = (x, y, r, color) => {
-            cCtx.save();
-            cCtx.fillStyle = color;
-            cCtx.beginPath();
-            cCtx.moveTo(x, y - r);
-            cCtx.quadraticCurveTo(x + r * 0.2, y - r * 0.2, x + r, y);
-            cCtx.quadraticCurveTo(x + r * 0.2, y + r * 0.2, x, y + r);
-            cCtx.quadraticCurveTo(x - r * 0.2, y + r * 0.2, x - r, y);
-            cCtx.quadraticCurveTo(x - r * 0.2, y - r * 0.2, x, y - r);
-            cCtx.closePath();
-            cCtx.fill();
-            cCtx.restore();
-          };
-          drawStar(58, 128, 14, auraFill);
-          drawStar(262, 122, 16, "#ffffff");
-          drawStar(74, 214, 10, accentFill);
-          drawStar(248, 220, 11, auraFill);
-        }
-
-        // Stylized character scaled around the underside of the plate so fruits stay aligned at y=92
+        // Minimal tapered catcher silhouette beneath the plate (top-anchored around y=42)
         cCtx.save();
-        cCtx.translate(160, 118);
+        cCtx.translate(W / 2, 44);
         cCtx.scale(cScale, cScale);
-        if (isFail) cCtx.rotate(-0.04);
-        cCtx.translate(-160, -118);
+        cCtx.translate(-W / 2, -44);
 
-        const armReachX = Math.max(46, Math.min(88, Math.round(cCatcherWidth * 0.31)));
-        const shoulderY = isFail ? 222 : 212;
-        const headY = isFail ? 174 : 168;
-
-        // Fluttering scarf tails (accent)
-        cCtx.fillStyle = accentFill;
-        cCtx.strokeStyle = isKiai ? "#ffffff" : "rgba(255,255,255,0.65)";
-        cCtx.lineWidth = 2.5;
-        if (isKiai) {
-          cCtx.beginPath();
-          cCtx.moveTo(136, 206);
-          cCtx.quadraticCurveTo(96, 218, 76, 248);
-          cCtx.quadraticCurveTo(106, 244, 140, 220);
-          cCtx.closePath();
-          cCtx.fill();
-          cCtx.stroke();
-          cCtx.beginPath();
-          cCtx.moveTo(184, 206);
-          cCtx.quadraticCurveTo(226, 214, 244, 242);
-          cCtx.quadraticCurveTo(214, 240, 180, 220);
-          cCtx.closePath();
-          cCtx.fill();
-          cCtx.stroke();
-        } else {
-          cCtx.beginPath();
-          cCtx.moveTo(136, 208);
-          cCtx.quadraticCurveTo(108, 228, 102, 254);
-          cCtx.quadraticCurveTo(122, 248, 142, 220);
-          cCtx.closePath();
-          cCtx.fill();
-          cCtx.stroke();
-        }
-
-        // Raised arms gripping the underside of the plate
-        cCtx.strokeStyle = isFail ? "#ff5268" : "#ffffff";
-        cCtx.lineWidth = 20;
-        cCtx.lineCap = "round";
-        cCtx.lineJoin = "round";
-        cCtx.beginPath();
-        cCtx.moveTo(132, shoulderY);
-        cCtx.quadraticCurveTo(160 - armReachX - 18, 174, 160 - armReachX, 118);
-        cCtx.moveTo(188, shoulderY);
-        cCtx.quadraticCurveTo(160 + armReachX + 18, 174, 160 + armReachX, 118);
-        cCtx.stroke();
-
-        cCtx.strokeStyle = bodyFill;
-        cCtx.lineWidth = 13;
-        cCtx.stroke();
-
-        // Hands/gloves gripping plate rim
-        cCtx.fillStyle = accentFill;
-        cCtx.strokeStyle = "#ffffff";
-        cCtx.lineWidth = 2.5;
-        cCtx.beginPath();
-        cCtx.arc(160 - armReachX, 118, 9, 0, Math.PI * 2);
-        cCtx.arc(160 + armReachX, 118, 9, 0, Math.PI * 2);
-        cCtx.fill();
-        cCtx.stroke();
-
-        // Torso / jacket silhouette
         cCtx.fillStyle = bodyFill;
-        cCtx.strokeStyle = isKiai ? auraFill : isFail ? "#ff5268" : "#ffffff";
+        cCtx.strokeStyle = isKiai ? auraFill : isFail ? "#ff5268" : "rgba(255,255,255,0.45)";
         cCtx.lineWidth = 4;
         cCtx.beginPath();
-        cCtx.moveTo(128, shoulderY - 4);
-        cCtx.quadraticCurveTo(160, shoulderY - 14, 192, shoulderY - 4);
-        cCtx.lineTo(206, 294);
-        cCtx.quadraticCurveTo(160, 304, 114, 294);
+        cCtx.moveTo(W * 0.14, 48);
+        cCtx.lineTo(W * 0.86, 48);
+        cCtx.lineTo(W * 0.68, 176);
+        cCtx.quadraticCurveTo(W / 2, 204, W * 0.32, 176);
         cCtx.closePath();
         cCtx.fill();
         cCtx.stroke();
 
-        // Jacket collar / chest emblem stripe
-        cCtx.fillStyle = accentFill;
+        // Center alignment chevron on pedestal (aligns with catcher hitbox center)
+        cCtx.fillStyle = isFail ? "#ff5268" : isKiai ? auraFill : accentFill;
+        cCtx.globalAlpha = isKiai ? 0.95 : 0.75;
         cCtx.beginPath();
-        cCtx.roundRect(142, shoulderY + 12, 36, 12, 6);
+        cCtx.roundRect(W / 2 - 48, 86, 96, 10, 5);
         cCtx.fill();
-        cCtx.fillStyle = "rgba(255,255,255,0.85)";
         cCtx.beginPath();
-        cCtx.moveTo(154, shoulderY + 24);
-        cCtx.lineTo(166, shoulderY + 24);
-        cCtx.lineTo(163, 292);
-        cCtx.lineTo(157, 292);
+        cCtx.moveTo(W / 2 - 18, 118);
+        cCtx.lineTo(W / 2 + 18, 118);
+        cCtx.lineTo(W / 2, 144);
         cCtx.closePath();
         cCtx.fill();
-
-        // Scarf neck wrap
-        cCtx.fillStyle = accentFill;
-        cCtx.strokeStyle = "#ffffff";
-        cCtx.lineWidth = 2.5;
-        cCtx.beginPath();
-        cCtx.roundRect(128, shoulderY - 14, 64, 22, 11);
-        cCtx.fill();
-        cCtx.stroke();
-
-        // Back hair silhouette
-        cCtx.fillStyle = bodyFill;
-        cCtx.strokeStyle = isKiai ? auraFill : "#ffffff";
-        cCtx.lineWidth = 3.5;
-        cCtx.beginPath();
-        cCtx.arc(160, headY - 2, 42, 0, Math.PI * 2);
-        cCtx.fill();
-        cCtx.stroke();
-
-        // Face
-        cCtx.fillStyle = "#fff1f2";
-        cCtx.beginPath();
-        cCtx.arc(160, headY + 4, 31, 0, Math.PI * 2);
-        cCtx.fill();
-
-        // Stylized bangs
-        cCtx.fillStyle = bodyFill;
-        cCtx.beginPath();
-        cCtx.moveTo(124, headY + 2);
-        cCtx.quadraticCurveTo(128, headY - 34, 160, headY - 34);
-        cCtx.quadraticCurveTo(192, headY - 34, 196, headY + 2);
-        cCtx.lineTo(182, headY - 8);
-        cCtx.lineTo(170, headY - 18);
-        cCtx.lineTo(156, headY - 4);
-        cCtx.lineTo(142, headY - 16);
-        cCtx.closePath();
-        cCtx.fill();
-
-        // Accent hair clip / mini headphones
-        cCtx.fillStyle = accentFill;
-        cCtx.strokeStyle = "#ffffff";
-        cCtx.lineWidth = 2.5;
-        cCtx.beginPath();
-        cCtx.roundRect(114, headY - 10, 14, 24, 7);
-        cCtx.roundRect(192, headY - 10, 14, 24, 7);
-        cCtx.fill();
-        cCtx.stroke();
-
-        // Blush
-        cCtx.fillStyle = isKiai ? `rgba(${accentRgb[0]},${accentRgb[1]},${accentRgb[2]},0.55)` : "rgba(255,102,170,0.32)";
-        cCtx.beginPath();
-        cCtx.ellipse(140, headY + 14, 7, 4, 0, 0, Math.PI * 2);
-        cCtx.ellipse(180, headY + 14, 7, 4, 0, 0, Math.PI * 2);
-        cCtx.fill();
-
-        // Expression per state
-        cCtx.strokeStyle = "#181d2c";
-        cCtx.fillStyle = "#181d2c";
-        cCtx.lineWidth = 3.5;
-        cCtx.lineCap = "round";
-        cCtx.lineJoin = "round";
-
-        if (isKiai) {
-          // Sparkling excited eyes + open grin
-          cCtx.beginPath();
-          cCtx.arc(147, headY + 5, 5.5, 0, Math.PI * 2);
-          cCtx.arc(173, headY + 5, 5.5, 0, Math.PI * 2);
-          cCtx.fill();
-          cCtx.fillStyle = auraFill;
-          cCtx.beginPath();
-          cCtx.arc(145.5, headY + 3.5, 2.2, 0, Math.PI * 2);
-          cCtx.arc(171.5, headY + 3.5, 2.2, 0, Math.PI * 2);
-          cCtx.fill();
-          cCtx.fillStyle = "#ff5b87";
-          cCtx.beginPath();
-          cCtx.arc(160, headY + 15, 8.5, 0, Math.PI);
-          cCtx.closePath();
-          cCtx.fill();
-          cCtx.stroke();
-        } else if (isFail) {
-          // Wincing > < eyes
-          cCtx.beginPath();
-          cCtx.moveTo(142, headY);
-          cCtx.lineTo(150, headY + 5);
-          cCtx.lineTo(142, headY + 10);
-          cCtx.moveTo(178, headY);
-          cCtx.lineTo(170, headY + 5);
-          cCtx.lineTo(178, headY + 10);
-          cCtx.stroke();
-          // Wavy frown
-          cCtx.beginPath();
-          cCtx.moveTo(150, headY + 20);
-          cCtx.quadraticCurveTo(160, headY + 13, 170, headY + 20);
-          cCtx.stroke();
-          // Sweatdrop
-          cCtx.fillStyle = "#58c4ff";
-          cCtx.beginPath();
-          cCtx.moveTo(186, headY - 8);
-          cCtx.quadraticCurveTo(193, headY + 3, 186, headY + 7);
-          cCtx.quadraticCurveTo(179, headY + 3, 186, headY - 8);
-          cCtx.fill();
-        } else {
-          // Friendly calm idle eyes + smile
-          cCtx.beginPath();
-          cCtx.ellipse(147, headY + 6, 4.5, 6, 0, 0, Math.PI * 2);
-          cCtx.ellipse(173, headY + 6, 4.5, 6, 0, 0, Math.PI * 2);
-          cCtx.fill();
-          cCtx.fillStyle = "#ffffff";
-          cCtx.beginPath();
-          cCtx.arc(145.5, headY + 4, 2, 0, Math.PI * 2);
-          cCtx.arc(171.5, headY + 4, 2, 0, Math.PI * 2);
-          cCtx.fill();
-          cCtx.beginPath();
-          cCtx.arc(160, headY + 14, 7.5, 0.15 * Math.PI, 0.85 * Math.PI);
-          cCtx.stroke();
-        }
-
+        cCtx.globalAlpha = 1;
         cCtx.restore();
 
-        // Catching plate overhead (always anchored cleanly at y=92..118, width=cCatcherWidth)
-        const plateX = Math.round((320 - cCatcherWidth) / 2);
-        const plateGrad = cCtx.createLinearGradient(0, 92, 0, 120);
+        // Top-anchored catch plate spanning full 612px @2x hitbox width (306px SD)
+        const padX = Math.max(4, Math.ceil(plateOutline / 2));
+        const plateW = W - padX * 2;
+        const plateY = 6;
+        const plateH = 42;
+        const plateGrad = cCtx.createLinearGradient(0, plateY, 0, plateY + plateH);
         plateGrad.addColorStop(0, isKiai ? "#ffffff" : plateFill);
         plateGrad.addColorStop(0.32, plateFill);
         plateGrad.addColorStop(1, isKiai ? auraFill : plateFill);
 
         cCtx.fillStyle = plateGrad;
         cCtx.beginPath();
-        cCtx.roundRect(plateX, 92, cCatcherWidth, 26, 13);
+        cCtx.roundRect(padX, plateY, plateW, plateH, 16);
         cCtx.fill();
         cCtx.strokeStyle = isKiai ? "#ffffff" : isFail ? "#ff5268" : "#ffffff";
         cCtx.lineWidth = plateOutline;
         cCtx.stroke();
 
-        // Inner specular highlight strip on top of plate
-        cCtx.fillStyle = "rgba(255,255,255,0.45)";
+        // Specular catch-surface highlight line at top edge
+        cCtx.fillStyle = "rgba(255,255,255,0.52)";
         cCtx.beginPath();
-        cCtx.roundRect(plateX + 18, 97, Math.max(24, cCatcherWidth - 36), 6, 3);
+        cCtx.roundRect(padX + 26, plateY + 7, plateW - 52, 7, 3.5);
         cCtx.fill();
 
         canvases.set(name, cc);
