@@ -224,21 +224,14 @@ export function renderTaiko(state) {
       };
 
       for (const pose of ["idle", "kiai", "clear", "fail"]) {
-        const customIndices = [];
         for (let i = 0; i <= 6; i++) {
           const k2x = `pippidon${pose}${i}@2x.png`;
           const k1x = `pippidon${pose}${i}.png`;
-          if (resolveImportedBytes(state, k2x) || resolveImportedBytes(state, k1x)) {
-            customIndices.push(i);
-          }
-        }
-        if (customIndices.length > 0) {
-          for (const i of customIndices) {
+          const hasCustom = Boolean(resolveImportedBytes(state, k2x) || resolveImportedBytes(state, k1x));
+          if (hasCustom) {
             const [blankFrame] = makeCanvas(256, 256);
             canvases.set(`pippidon${pose}${i}`, blankFrame);
-          }
-        } else {
-          for (let i = 0; i <= 6; i++) {
+          } else {
             canvases.set(`pippidon${pose}${i}`, drawPippidonPlaceholder(pose, i));
           }
         }

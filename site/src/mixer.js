@@ -21,6 +21,18 @@ export function isMixableAsset(name) {
   return dot >= 0 && ASSET_EXTENSIONS.has(lower.slice(dot));
 }
 
+export function categorizeFileByRegex(name) {
+  const lower = name.toLowerCase();
+  if (/\.(wav|ogg|mp3)$/.test(lower)) return "Sounds";
+  if (lower.endsWith(".json")) return "osu!lazer JSON";
+  if (/\.(ttf|otf)$/.test(lower)) return "Fonts";
+  const base = lower.replace(/@2x\.(png|jpg|jpeg|webp|gif)$/, ".$1").replace(/\.[a-z0-9]+$/, "");
+  for (const [label, re] of IMAGE_CATEGORIES) {
+    if (re.test(base)) return label;
+  }
+  return "Other elements";
+}
+
 export function categorizeFile(name) {
   const lower = name.toLowerCase();
   if (/\.(wav|ogg|mp3)$/.test(lower)) return "Sounds";
@@ -29,10 +41,7 @@ export function categorizeFile(name) {
   const base = lower.replace(/@2x\.(png|jpg|jpeg|webp|gif)$/, ".$1").replace(/\.[a-z0-9]+$/, "");
   const cataloged = catalogCategoryFor(base);
   if (cataloged) return cataloged;
-  for (const [label, re] of IMAGE_CATEGORIES) {
-    if (re.test(base)) return label;
-  }
-  return "Other elements";
+  return categorizeFileByRegex(name);
 }
 
 export function parseSkinIni(text) {
