@@ -1,8 +1,9 @@
 // Multi-skin mixing: import model, per-file source resolution, skin.ini settings merge, credits.ini attribution
+import { catalogCategoryFor } from "./catalog.js";
 const ASSET_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".wav", ".ogg", ".mp3", ".ttf", ".otf", ".json"]);
 const NON_MIXABLE = new Set(["skin.ini", "skininfo.json", "credits.ini"]);
 
-const IMAGE_CATEGORIES = [
+export const IMAGE_CATEGORIES = [
   ["Circles & Numbers", /^(hitcircle|approachcircle|default-|hitcircleselect|target)/],
   ["Cursor & Followpoints", /^(cursor|followpoint)/],
   ["Sliders", /^(slider|reversearrow)/],
@@ -26,6 +27,8 @@ export function categorizeFile(name) {
   if (lower.endsWith(".json")) return "osu!lazer JSON";
   if (/\.(ttf|otf)$/.test(lower)) return "Fonts";
   const base = lower.replace(/@2x\.(png|jpg|jpeg|webp|gif)$/, ".$1").replace(/\.[a-z0-9]+$/, "");
+  const cataloged = catalogCategoryFor(base);
+  if (cataloged) return cataloged;
   for (const [label, re] of IMAGE_CATEGORIES) {
     if (re.test(base)) return label;
   }

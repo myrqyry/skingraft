@@ -6,6 +6,7 @@
     "showcase:capture": "node scripts/capture-showcase.mjs",
     "showcase:verify": "node scripts/verify-showcase.mjs",
     "mixer:verify": "node scripts/verify-mixer.mjs",
+    "catalog:verify": "node scripts/verify-catalog.mjs",
     "showcase:build": "node scripts/build-site.mjs",
     "showcase:preview": "npx --yes serve dist -l 4173"
   },
