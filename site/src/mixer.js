@@ -6,11 +6,13 @@ const IMAGE_CATEGORIES = [
   ["Circles & Numbers", /^(hitcircle|approachcircle|default-|hitcircleselect|target)/],
   ["Cursor & Followpoints", /^(cursor|followpoint)/],
   ["Sliders", /^(slider|reversearrow)/],
-  ["Score & Ranking", /^(score|combo|ranking)/],
+  ["Score & Ranking", /^(score|combo|ranking|star)/],
+  ["Menu & Song Select", /^(selection-|button-|mode-|menu|welcome|volume)/],
+  ["Pause, Countdown & Fail", /^(pause-|fail-|multi-skipped|count|ready|go)/],
   ["osu!taiko", /^(taiko-|taikohitcircle|taikobigcircle|pippidon)/],
   ["osu!catch", /^(fruit-|catcher-)/],
-  ["osu!mania", /^(mania-|lightingn|lightingl)/],
-  ["Judgements & HUD", /^(hit[0-9]|scorebar|spinner|inputoverlay|play-|section-|masking-|arrow-|mode-|menu|welcome|volume|warning)/],
+  ["osu!mania", /^(mania-|lighting[l0-9])/],
+  ["Judgements & HUD", /^(hit[0-9]|scorebar|spinner|inputoverlay|play-|section-|masking-|arrow-|warning|lighting|particle|comboburst)/],
 ];
 
 export function isMixableAsset(name) {
@@ -40,13 +42,21 @@ export function parseSkinIni(text) {
     if (!line || line.startsWith("//") || line.startsWith(";")) continue;
     const sectionMatch = line.match(/^\[([^\]]*)\]/);
     if (sectionMatch) {
-      current = sectionMatch[1].trim();
-      if (!sections.has(current)) sections.set(current, new Map());
+      const name = sectionMatch[1].trim();
+      if (!sections.has(name)) {
+        sections.set(name, new Map());
+      } else {
+        const existing = sections.get(name);
+        if (Array.isArray(existing)) existing.push(new Map());
+        else sections.set(name, [existing, new Map()]);
+      }
+      const stored = sections.get(name);
+      current = Array.isArray(stored) ? stored[stored.length - 1] : stored;
       continue;
     }
     const idx = line.indexOf(":");
     if (idx > 0 && current) {
-      sections.get(current).set(line.slice(0, idx).trim(), line.slice(idx + 1).trim());
+      current.set(line.slice(0, idx).trim(), line.slice(idx + 1).trim());
     }
   }
   return sections;
@@ -99,8 +109,8 @@ export async function checksumHex(bytes) {
   return `fnv1a-${h.toString(16).padStart(8, "0")}`;
 }
 
-export function iniOverrideKey(section, key) {
-  return `${section}::${key}`;
+export function iniOverrideKey(section, key, block = 0) {
+  return block > 0 ? `${section}#${block}::${key}` : `${section}::${key}`;
 }
 
 function findFile(files, target) {
@@ -118,10 +128,14 @@ export function createImport(fileName, files) {
     : `imp-${Date.now().toString(36)}-${importCounter++}`;
   const iniBytes = findFile(files, "skin.ini");
   const ini = iniBytes ? parseSkinIni(new TextDecoder().decode(iniBytes)) : new Map();
-  const general = ini.get("General");
+  const generalNode = ini.get("General");
+  const general = new Map();
+  for (const block of Array.isArray(generalNode) ? generalNode : [generalNode]) {
+    if (block) for (const [k, v] of block) general.set(k, v);
+  }
   const fallbackName = String(fileName || "").replace(/\.(osk|zip)$/i, "") || `Imported skin ${++importCounter}`;
-  const name = (general?.get("Name") || "").trim() || fallbackName;
-  const author = (general?.get("Author") || "").trim();
+  const name = (general.get("Name") || "").trim() || fallbackName;
+  const author = (general.get("Author") || "").trim();
   const creditsBytes = findFile(files, "credits.ini");
   const provenance = creditsBytes ? parseCreditsIni(new TextDecoder().decode(creditsBytes)) : new Map();
   return { id, name, author, files, ini, provenance };

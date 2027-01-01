@@ -671,27 +671,32 @@ function renderImportPanel(imp, surface) {
   }
 
   for (const [section, props] of imp.ini) {
-    const rows = [...props.entries()].filter(([key]) => !(section.toLowerCase() === "general" && ["name", "author", "version"].includes(key.toLowerCase())));
-    if (!rows.length) continue;
-    const details = document.createElement("details");
-    details.className = "mix-category";
-    const summary = document.createElement("summary");
-    const applied = rows.filter(([key]) => state.iniOverrides.has(iniOverrideKey(section, key))).length;
-    summary.textContent = `skin.ini [${section}] — ${applied}/${rows.length} applied`;
-    const applyAll = document.createElement("button");
-    applyAll.className = "btn btn-small";
-    applyAll.type = "button";
-    applyAll.textContent = "Apply whole section";
-    applyAll.addEventListener("click", () => {
-      for (const [key, value] of rows) {
-        state.iniOverrides.set(iniOverrideKey(section, key), { section, key, value, importId: imp.id });
-      }
-      rebuildAssets().then(() => renderTabControls());
+    const blocks = Array.isArray(props) ? props : [props];
+    blocks.forEach((blockMap, blockIdx) => {
+      const blockNo = blocks.length > 1 ? blockIdx + 1 : 0;
+      const rows = [...blockMap.entries()].filter(([key]) => !(section.toLowerCase() === "general" && ["name", "author", "version"].includes(key.toLowerCase())));
+      if (!rows.length) return;
+      const details = document.createElement("details");
+      details.className = "mix-category";
+      const summary = document.createElement("summary");
+      const applied = rows.filter(([key]) => state.iniOverrides.has(iniOverrideKey(section, key, blockNo))).length;
+      const blockLabel = blockNo ? ` block ${blockNo}` : "";
+      summary.textContent = `skin.ini [${section}]${blockLabel} — ${applied}/${rows.length} applied`;
+      const applyAll = document.createElement("button");
+      applyAll.className = "btn btn-small";
+      applyAll.type = "button";
+      applyAll.textContent = "Apply whole section";
+      applyAll.addEventListener("click", () => {
+        for (const [key, value] of rows) {
+          state.iniOverrides.set(iniOverrideKey(section, key, blockNo), { section, key, value, importId: imp.id, block: blockNo || undefined });
+        }
+        rebuildAssets().then(() => renderTabControls());
+      });
+      details.appendChild(summary);
+      details.appendChild(applyAll);
+      for (const [key, value] of rows) details.appendChild(renderSettingRow(imp, section, key, value, blockNo));
+      g.appendChild(details);
     });
-    details.appendChild(summary);
-    details.appendChild(applyAll);
-    for (const [key, value] of rows) details.appendChild(renderSettingRow(imp, section, key, value));
-    g.appendChild(details);
   }
   return g;
 }
@@ -726,18 +731,18 @@ function renderMixFileRow(imp, name, surface) {
   return row;
 }
 
-function renderSettingRow(imp, section, key, value) {
+function renderSettingRow(imp, section, key, value, blockNo = 0) {
   const row = document.createElement("label");
   row.className = "mix-setting-row";
   const cb = document.createElement("input");
   cb.type = "checkbox";
-  cb.dataset.mixKey = iniOverrideKey(section, key);
-  cb.checked = state.iniOverrides.has(iniOverrideKey(section, key));
+  cb.dataset.mixKey = iniOverrideKey(section, key, blockNo);
+  cb.checked = state.iniOverrides.has(iniOverrideKey(section, key, blockNo));
   cb.addEventListener("change", () => {
     if (cb.checked) {
-      state.iniOverrides.set(iniOverrideKey(section, key), { section, key, value, importId: imp.id });
+      state.iniOverrides.set(iniOverrideKey(section, key, blockNo), { section, key, value, importId: imp.id, block: blockNo || undefined });
     } else {
-      state.iniOverrides.delete(iniOverrideKey(section, key));
+      state.iniOverrides.delete(iniOverrideKey(section, key, blockNo));
     }
     rebuildAssets();
   });

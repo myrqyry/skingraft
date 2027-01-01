@@ -98,6 +98,8 @@ async function deflateRaw(bytes) {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
+const STORED_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".ogg", ".mp3"]);
+
 export async function buildZipCompressed(entries) {
   const canDeflate = typeof CompressionStream !== "undefined";
   const prepared = [];
@@ -105,7 +107,9 @@ export async function buildZipCompressed(entries) {
     const crc = crc32(data);
     let payload = data;
     let method = 0;
-    if (canDeflate && data.length > 0) {
+    const dot = name.lastIndexOf(".");
+    const alreadyCompressed = dot >= 0 && STORED_EXTENSIONS.has(name.slice(dot).toLowerCase());
+    if (canDeflate && data.length > 0 && !alreadyCompressed) {
       try {
         const deflated = await deflateRaw(data);
         if (deflated.length < data.length) {
