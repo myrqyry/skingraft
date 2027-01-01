@@ -100,10 +100,24 @@ async function deflateRaw(bytes) {
 
 const STORED_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".ogg", ".mp3"]);
 
+// Bounded-concurrency map that preserves input order in the results array.
+export async function mapLimit(items, limit, fn) {
+  const results = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await fn(items[i], i);
+    }
+  }
+  const count = Math.max(1, Math.min(limit, items.length));
+  await Promise.all(Array.from({ length: count }, () => worker()));
+  return results;
+}
+
 export async function buildZipCompressed(entries) {
   const canDeflate = typeof CompressionStream !== "undefined";
-  const prepared = [];
-  for (const { name, data } of entries) {
+  const prepared = await mapLimit(entries, 8, async ({ name, data }) => {
     const crc = crc32(data);
     let payload = data;
     let method = 0;
@@ -120,8 +134,8 @@ export async function buildZipCompressed(entries) {
         // Fallback to STORE for this entry if CompressionStream fails
       }
     }
-    prepared.push({ name, rawSize: data.length, payload, crc, method });
-  }
+    return { name, rawSize: data.length, payload, crc, method };
+  });
   return assembleZip(prepared);
 }
 
@@ -138,7 +152,7 @@ export async function readZip(arrayBuffer) {
 
   const total = view.getUint16(eocdPos + 10, true);
   let ptr = view.getUint32(eocdPos + 16, true);
-  const out = new Map();
+  const entries = [];
 
   for (let i = 0; i < total; i++) {
     if (view.getUint32(ptr, true) !== 0x02014b50) break;
@@ -155,16 +169,22 @@ export async function readZip(arrayBuffer) {
     const lNameLen = view.getUint16(lfhOffset + 26, true);
     const lExtraLen = view.getUint16(lfhOffset + 28, true);
     const dataStart = lfhOffset + 30 + lNameLen + lExtraLen;
-    const slice = bytes.subarray(dataStart, dataStart + compSize);
+    entries.push({ name, method, slice: bytes.subarray(dataStart, dataStart + compSize) });
+  }
 
-    if (method === 0) {
-      out.set(name, new Uint8Array(slice));
-    } else if (method === 8 && typeof DecompressionStream !== "undefined") {
+  const decoded = await mapLimit(entries, 8, async ({ name, method, slice }) => {
+    if (method === 0) return [name, new Uint8Array(slice)];
+    if (method === 8 && typeof DecompressionStream !== "undefined") {
       const ds = new DecompressionStream("deflate-raw");
       const stream = new Blob([slice]).stream().pipeThrough(ds);
       const buf = await new Response(stream).arrayBuffer();
-      out.set(name, new Uint8Array(buf));
+      return [name, new Uint8Array(buf)];
     }
+    return null;
+  });
+  const out = new Map();
+  for (const entry of decoded) {
+    if (entry) out.set(entry[0], entry[1]);
   }
   return out;
 }

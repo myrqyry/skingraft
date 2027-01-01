@@ -1,11 +1,16 @@
+const rgbTupleCache = new Map();
+
 export function hexToRgbTuple(hex, stateColors) {
+  const { hueShift = 0, saturation = 100, brightness = 100 } = stateColors || {};
+  const key = `${hex}|${hueShift}|${saturation}|${brightness}`;
+  const cached = rgbTupleCache.get(key);
+  if (cached) return cached;
   const clean = hex.replace("#", "");
   let r = parseInt(clean.slice(0, 2), 16);
   let g = parseInt(clean.slice(2, 4), 16);
   let b = parseInt(clean.slice(4, 6), 16);
 
   // Apply global hue/saturation/brightness adjustments
-  const { hueShift = 0, saturation = 100, brightness = 100 } = stateColors || {};
   if (hueShift !== 0 || saturation !== 100 || brightness !== 100) {
     let [h, s, l] = rgbToHsl(r, g, b);
     h = (h + hueShift / 360 + 1) % 1;
@@ -13,7 +18,10 @@ export function hexToRgbTuple(hex, stateColors) {
     l = Math.min(1, Math.max(0, l * (brightness / 100)));
     [r, g, b] = hslToRgb(h, s, l);
   }
-  return [Math.round(r), Math.round(g), Math.round(b)];
+  const result = Object.freeze([Math.round(r), Math.round(g), Math.round(b)]);
+  if (rgbTupleCache.size > 512) rgbTupleCache.clear();
+  rgbTupleCache.set(key, result);
+  return result;
 }
 
 function rgbToHsl(r, g, b) {

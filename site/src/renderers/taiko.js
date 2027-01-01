@@ -1,11 +1,26 @@
 import { makeCanvas, drawModeCircleBase, drawModeCircleOverlay } from "../theme.js";
 import { hexToRgbTuple } from "../ini.js";
-import { resolveImportedBytes } from "../mixer.js";
+
+let blankSentinel = null;
+
+function getBlankSentinel() {
+  if (!blankSentinel) {
+    const [c] = makeCanvas(1, 1);
+    blankSentinel = c;
+  }
+  return blankSentinel;
+}
 
 export function renderTaiko(state) {
   const canvases = new Map();
   const modes = state.modes || {};
   const taikoCfg = modes.taiko || {};
+  const importById = new Map((state.imports || []).map((i) => [i.id, i]));
+  const resolveLocal = (name) => {
+    const importId = state.sources?.get(name);
+    if (!importId) return null;
+    return importById.get(importId)?.files.get(name) ?? null;
+  };
   // 8a. osu!taiko
   const taikoEnabled = taikoCfg.enabled !== undefined ? Boolean(taikoCfg.enabled) : Boolean(modes.includeTaiko);
   if (taikoEnabled) {
@@ -227,13 +242,8 @@ export function renderTaiko(state) {
         for (let i = 0; i <= 6; i++) {
           const k2x = `pippidon${pose}${i}@2x.png`;
           const k1x = `pippidon${pose}${i}.png`;
-          const hasCustom = Boolean(resolveImportedBytes(state, k2x) || resolveImportedBytes(state, k1x));
-          if (hasCustom) {
-            const [blankFrame] = makeCanvas(256, 256);
-            canvases.set(`pippidon${pose}${i}`, blankFrame);
-          } else {
-            canvases.set(`pippidon${pose}${i}`, drawPippidonPlaceholder(pose, i));
-          }
+          const hasCustom = Boolean(resolveLocal(k2x) || resolveLocal(k1x));
+          canvases.set(`pippidon${pose}${i}`, hasCustom ? getBlankSentinel() : drawPippidonPlaceholder(pose, i));
         }
       }
     }

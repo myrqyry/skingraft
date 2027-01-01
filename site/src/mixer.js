@@ -111,19 +111,28 @@ export function buildCreditsIni(groups) {
   return lines.join("\r\n");
 }
 
+const checksumCache = new WeakMap();
+
 export async function checksumHex(bytes) {
+  const cached = checksumCache.get(bytes);
+  if (cached) return cached;
+  let hex;
   if (typeof crypto !== "undefined" && crypto.subtle) {
     try {
       const digest = await crypto.subtle.digest("SHA-256", bytes);
-      return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
     } catch { /* fall through to FNV-1a */ }
   }
-  let h = 0x811c9dc5;
-  for (let i = 0; i < bytes.length; i++) {
-    h ^= bytes[i];
-    h = Math.imul(h, 16777619) >>> 0;
+  if (!hex) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < bytes.length; i++) {
+      h ^= bytes[i];
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    hex = `fnv1a-${h.toString(16).padStart(8, "0")}`;
   }
-  return `fnv1a-${h.toString(16).padStart(8, "0")}`;
+  checksumCache.set(bytes, hex);
+  return hex;
 }
 
 export function iniOverrideKey(section, key, block = 0) {
@@ -184,9 +193,11 @@ export function resolveImportedBytes(state, name) {
 export async function buildExportCredits(state, outputFiles) {
   const groups = [];
   const groupIndex = new Map();
+  const importById = new Map((state.imports || []).map((i) => [i.id, i]));
+  const pending = [];
   for (const [name, importId] of state.sources || []) {
     if (NON_MIXABLE.has(name.toLowerCase())) continue;
-    const imp = state.imports.find((i) => i.id === importId);
+    const imp = importById.get(importId);
     if (!imp || !imp.files.has(name) || !outputFiles.has(name)) continue;
     const prior = imp.provenance.get(name);
     const skin = prior?.skin || imp.name;
@@ -198,8 +209,12 @@ export async function buildExportCredits(state, outputFiles) {
       groupIndex.set(gk, g);
       groups.push(g);
     }
-    g.entries.push({ checksum: prior?.checksum || await checksumHex(imp.files.get(name)), filename: name });
+    pending.push((async () => {
+      const checksum = prior?.checksum || await checksumHex(imp.files.get(name));
+      g.entries.push({ checksum, filename: name });
+    })());
   }
+  await Promise.all(pending);
   if (!groups.length) return null;
   groups.sort((a, b) => `${a.skin}\u0000${a.author}`.localeCompare(`${b.skin}\u0000${b.author}`));
   for (const g of groups) g.entries.sort((a, b) => a.filename.localeCompare(b.filename));

@@ -48,8 +48,8 @@ export async function svgToPngFrames(svgText, width, height) {
     .sort((a, b) => parseInt(a.slice(6), 10) - parseInt(b.slice(6), 10));
   const targets = ids.length ? ids : [null];
   const frames = new Map();
-  for (const id of targets) {
-    const doc = parseSvg(svgText);
+  await Promise.all(targets.map(async (id) => {
+    const doc = id ? probe.cloneNode(true) : probe;
     if (id) {
       doc.querySelectorAll('g[id^="frame-"]').forEach((g) => {
         if (g.id !== id) g.remove();
@@ -57,7 +57,7 @@ export async function svgToPngFrames(svgText, width, height) {
     }
     const canvas = await rasterizeSvg(new XMLSerializer().serializeToString(doc.documentElement), width, height);
     frames.set(id ? parseInt(id.slice(6), 10) : 0, canvas);
-  }
+  }));
   return frames;
 }
 

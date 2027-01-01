@@ -6,6 +6,7 @@ import { generateSpriteCanvases, encodeSpritesToPngFiles } from "./generators.js
 import { startPreview } from "./preview.js";
 import { createImport, applyImportDefaults, removeImport, resolveImportedBytes, buildExportCredits, isMixableAsset, categorizeFile, iniOverrideKey } from "./mixer.js";
 import { svgToPngFrames, canvasToPngBytes, topClearanceViolations, isSvgBytes } from "./svg-templates.js";
+import { catalogEntryFor } from "./catalog.js";
 
 let state = cloneState(DEFAULT_STATE);
 let currentSprites = new Map();
@@ -61,22 +62,43 @@ function refreshIniPreviews() {
   el("lazerPreview").textContent = buildSkinInfoJson(state);
 }
 
+const spriteDataUrlCache = new WeakMap();
+
+function spriteDataUrl(canvas) {
+  let url = spriteDataUrlCache.get(canvas);
+  if (!url) {
+    url = canvas.toDataURL("image/png");
+    spriteDataUrlCache.set(canvas, url);
+  }
+  return url;
+}
+
 function renderSpriteGrid(canvases) {
   const grid = el("spriteGrid");
+  const existing = new Map();
+  for (const card of grid.children) existing.set(card.dataset.spriteName, card);
   const frag = document.createDocumentFragment();
   for (const [name, canvas] of canvases.entries()) {
-    const card = document.createElement("div");
-    card.className = "sprite-card";
-    const img = document.createElement("img");
-    img.src = canvas.toDataURL("image/png");
-    img.alt = `${name}@2x.png`;
-    const label = document.createElement("span");
-    label.textContent = `${name}@2x.png (${canvas.width}x${canvas.height})`;
-    card.append(img, label);
+    let card = existing.get(name);
+    if (card && card._canvas === canvas) {
+      frag.appendChild(card);
+      continue;
+    }
+    if (!card) {
+      card = document.createElement("div");
+      card.className = "sprite-card";
+      card.dataset.spriteName = name;
+      const img = document.createElement("img");
+      img.alt = `${name}@2x.png`;
+      const label = document.createElement("span");
+      card.append(img, label);
+    }
+    card._canvas = canvas;
+    card.querySelector("img").src = spriteDataUrl(canvas);
+    card.querySelector("span").textContent = `${name}@2x.png (${canvas.width}x${canvas.height})`;
     frag.appendChild(card);
   }
-  grid.innerHTML = "";
-  grid.appendChild(frag);
+  grid.replaceChildren(frag);
   sheetDirty = false;
 }
 
@@ -266,7 +288,7 @@ function renderTabControls() {
     userWrap.textContent = "Healthbar Username";
     const uInp = document.createElement("input");
     uInp.type = "text"; uInp.value = state.hud.username;
-    uInp.addEventListener("input", () => { state.hud.username = uInp.value; rebuildAssets(["hud"]); });
+    uInp.addEventListener("input", () => { state.hud.username = uInp.value; scheduleRebuild(100, ["hud"]); });
     userWrap.appendChild(uInp);
     host.append(
       group("Healthbar & Judgements", [
@@ -658,13 +680,20 @@ function renderMixerControls() {
     return nodes;
   }
   const surface = generatedSurfaceNames();
+  const importsByFile = new Map();
+  for (const other of state.imports) {
+    for (const name of other.files.keys()) {
+      if (!importsByFile.has(name)) importsByFile.set(name, []);
+      importsByFile.get(name).push(other);
+    }
+  }
   for (const imp of state.imports) {
-    nodes.push(renderImportPanel(imp, surface));
+    nodes.push(renderImportPanel(imp, surface, importsByFile));
   }
   return nodes;
 }
 
-function renderImportPanel(imp, surface) {
+function renderImportPanel(imp, surface, importsByFile) {
   const g = document.createElement("div");
   g.className = "group";
 
@@ -702,7 +731,7 @@ function renderImportPanel(imp, surface) {
     const used = names.filter((n) => state.sources.get(n) === imp.id).length;
     summary.textContent = `${cat} — ${used}/${names.length} mixed`;
     details.appendChild(summary);
-    for (const name of names) details.appendChild(renderMixFileRow(imp, name, surface));
+    for (const name of names) details.appendChild(renderMixFileRow(imp, name, surface, importsByFile));
     g.appendChild(details);
   }
 
@@ -737,7 +766,7 @@ function renderImportPanel(imp, surface) {
   return g;
 }
 
-function renderMixFileRow(imp, name, surface) {
+function renderMixFileRow(imp, name, surface, importsByFile) {
   const row = document.createElement("div");
   row.className = "mix-file-row";
   const label = document.createElement("span");
@@ -748,9 +777,7 @@ function renderMixFileRow(imp, name, surface) {
   sel.dataset.mixFile = name;
     const noneLabel = surface.has(name) ? "Procedural (SkinGraft)" : "Excluded";
   const options = [["", noneLabel]];
-  for (const other of state.imports) {
-    if (other.files.has(name)) options.push([other.id, other.name]);
-  }
+  for (const other of importsByFile.get(name) || []) options.push([other.id, other.name]);
   for (const [val, text] of options) {
     const o = document.createElement("option");
     o.value = val;
@@ -761,7 +788,17 @@ function renderMixFileRow(imp, name, surface) {
   sel.addEventListener("change", () => {
     if (sel.value) state.sources.set(name, sel.value);
     else state.sources.delete(name);
-    rebuildAssets("all");
+    const lower = name.toLowerCase();
+    if (/\.(wav|ogg|mp3|json|ttf|otf)$/.test(lower)) return;
+    const base = lower.replace(/@2x\.(png|jpg|jpeg|webp|gif)$/, "").replace(/\.[a-z0-9]+$/, "");
+    const entry = catalogEntryFor(base);
+    if (!entry) {
+      rebuildAssets("all");
+    } else if (entry.group === "modes") {
+      rebuildAssets(["taiko", "catch", "mania"].includes(entry.mode) ? entry.mode : "all");
+    } else {
+      rebuildAssets(entry.group);
+    }
   });
   row.append(label, sel);
   return row;
