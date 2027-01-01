@@ -15,7 +15,7 @@ SkinGraft is a zero-backend browser studio for building `osu!stable` and `osu!la
 ## Architecture and boundaries
 
 - `site/index.html`, `site/styles.css` — UI shell: tabs for circles/instafade, colors/sliders, numbers/fonts, cursor/followpoints, healthbar/judgements, audio/lazer, and mixer/files; gameplay preview canvas, sprite grid, and `skin.ini`/`skininfo.json` panes, gallery, and lightbox.
-- `site/src/` — ES-module runtime: `generators.js`, `ini.js`, `main.js`, `mixer.js`, `preview.js`, `state.js`, `wav.js`, `zip.js` (asset/sprite generation, INI/JSON serialization, wiring, gameplay preview, state, WAV synthesis, `.osk` zip packaging, multi-import mixer).
+- `site/src/` — ES-module runtime: `generators.js` (orchestration + PNG encoding), `theme.js` + `renderers/` (shared drawing primitives and per-domain sprite renderers: std/taiko/catch/mania), `catalog.js` (declarative sprite registry), `ini.js`, `main.js`, `mixer.js`, `preview.js`, `state.js`, `wav.js`, `zip.js`.
 - `site/public/` — static files copied into `dist/` (`.nojekyll`, screenshots and `manifest.json`).
 - `scripts/capture-showcase.mjs`, `scripts/verify-showcase.mjs` — Playwright capture and PNG/manifest verification.
 - `dist/` — built static site; `showcase:build` copies `site/` to `dist/`, copies screenshots out of `site/public/screenshots` to `dist/screenshots`, removes `dist/public`, and writes `dist/.nojekyll`.
@@ -28,6 +28,7 @@ SkinGraft is a zero-backend browser studio for building `osu!stable` and `osu!la
 - Capture: `pnpm showcase:capture` — serves `site/`, launches headless Chromium, writes `hero-studio.png`, `instafade-sheet.png`, `ini-lazer-config.png`, and `manifest.json` into `site/public/screenshots/`.
 - Verify: `pnpm showcase:verify` — validates manifest entries against disk, PNG dimensions, rejects duplicate/empty/orphaned screenshots, and checks full/center luminance variance.
 - Mixer regression: `pnpm mixer:verify` — functional test of multi-import per-file source selection, union export, `skin.ini` merge, `credits.ini` attribution, and import removal.
+- Catalog gate: `pnpm catalog:verify` — validates sprite registry uniqueness, group/mode/category validity, and mixer categorization consistency.
 - Build: `pnpm showcase:build` — rebuilds `dist/` from `site/`, copies screenshots, removes `dist/public`, writes `dist/.nojekyll`.
 - Preview: `pnpm showcase:preview` — serves `dist/` on port 4173 via `npx --yes serve dist -l 4173`.
 - Deploy: GitHub Pages workflow on pushes to `main` touching `site/**`, `scripts/**`, `package.json`, or the workflow, plus `workflow_dispatch`; installs dependencies, captures, verifies, runs mixer regression, builds, smoke-tests, then deploys `dist/`.

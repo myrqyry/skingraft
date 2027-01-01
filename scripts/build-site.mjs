@@ -12,13 +12,23 @@ fs.cpSync(path.join(SITE_DIR, "public/screenshots"), path.join(DIST_DIR, "screen
 fs.rmSync(path.join(DIST_DIR, "public"), { recursive: true, force: true });
 fs.writeFileSync(path.join(DIST_DIR, ".nojekyll"), "");
 
-// Compute deterministic content hash across index.html, styles.css, and src/*.js
+function walkJsFiles(dir) {
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const fp = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...walkJsFiles(fp));
+    else if (entry.isFile() && entry.name.endsWith(".js")) out.push(fp);
+  }
+  return out.sort();
+}
+
+// Compute deterministic content hash across index.html, styles.css, and all src/**/*.js modules
 const hash = crypto.createHash("sha256");
-const srcFiles = fs.readdirSync(DIST_SRC).filter((f) => f.endsWith(".js")).sort();
+const srcFiles = walkJsFiles(DIST_SRC);
 const hashedInputs = [
   "index.html",
   "styles.css",
-  ...srcFiles.map((f) => `src/${f}`),
+  ...srcFiles.map((f) => path.relative(DIST_DIR, f).split(path.sep).join("/")),
 ];
 for (const rel of hashedInputs) {
   hash.update(rel);
@@ -36,12 +46,11 @@ indexHtml = indexHtml
   .replace(/src="\.\/src\/main\.js(?:\?v=[^"]*)?"/g, `src="./src/main.js?v=${version}"`);
 fs.writeFileSync(indexPath, indexHtml, "utf8");
 
-// Stamp ?v=<version> on local relative ./module.js imports inside dist/src/*.js
-for (const file of srcFiles) {
-  const fp = path.join(DIST_SRC, file);
+// Stamp ?v=<version> on local relative ./ and ../ imports inside all dist/src/**/*.js modules
+for (const fp of srcFiles) {
   const content = fs.readFileSync(fp, "utf8");
   const updated = content.replace(
-    /((?:from|import)\s*["'])(\.\/[^"'?]+\.js)(?:\?v=[^"']*)?(["'])/g,
+    /((?:from|import)\s*["'])(\.\.?\/[^"'?]+\.js)(?:\?v=[^"']*)?(["'])/g,
     `$1$2?v=${version}$3`
   );
   if (updated !== content) {

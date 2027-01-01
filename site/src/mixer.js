@@ -1,8 +1,9 @@
 // Multi-skin mixing: import model, per-file source resolution, skin.ini settings merge, credits.ini attribution
+import { catalogCategoryFor } from "./catalog.js";
 const ASSET_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".wav", ".ogg", ".mp3", ".ttf", ".otf", ".json"]);
 const NON_MIXABLE = new Set(["skin.ini", "skininfo.json", "credits.ini"]);
 
-const IMAGE_CATEGORIES = [
+export const IMAGE_CATEGORIES = [
   ["Circles & Numbers", /^(hitcircle|approachcircle|default-|hitcircleselect|target)/],
   ["Cursor & Followpoints", /^(cursor|followpoint)/],
   ["Sliders", /^(slider|reversearrow)/],
@@ -22,7 +23,7 @@ export function isMixableAsset(name) {
   return dot >= 0 && ASSET_EXTENSIONS.has(lower.slice(dot));
 }
 
-export function categorizeFile(name) {
+export function categorizeFileByRegex(name) {
   const lower = name.toLowerCase();
   if (/\.(wav|ogg|mp3)$/.test(lower)) return "Sounds";
   if (lower.endsWith(".json")) return "osu!lazer JSON";
@@ -32,6 +33,17 @@ export function categorizeFile(name) {
     if (re.test(base)) return label;
   }
   return "Other elements";
+}
+
+export function categorizeFile(name) {
+  const lower = name.toLowerCase();
+  if (/\.(wav|ogg|mp3)$/.test(lower)) return "Sounds";
+  if (lower.endsWith(".json")) return "osu!lazer JSON";
+  if (/\.(ttf|otf)$/.test(lower)) return "Fonts";
+  const base = lower.replace(/@2x\.(png|jpg|jpeg|webp|gif)$/, ".$1").replace(/\.[a-z0-9]+$/, "");
+  const cataloged = catalogCategoryFor(base);
+  if (cataloged) return cataloged;
+  return categorizeFileByRegex(name);
 }
 
 export function parseSkinIni(text) {
