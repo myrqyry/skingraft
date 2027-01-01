@@ -5,6 +5,7 @@ import { generateHitsounds, hitsoundFileNames } from "./wav.js";
 import { generateSpriteCanvases, encodeSpritesToPngFiles } from "./generators.js";
 import { startPreview } from "./preview.js";
 import { createImport, applyImportDefaults, removeImport, resolveImportedBytes, buildExportCredits, isMixableAsset, categorizeFile, iniOverrideKey } from "./mixer.js";
+import { svgToPngFrames, canvasToPngBytes, topClearanceViolations, isSvgBytes } from "./svg-templates.js";
 
 let state = cloneState(DEFAULT_STATE);
 let currentSprites = new Map();
@@ -367,21 +368,36 @@ function renderTabControls() {
           checkRow("Include Pippidon mascot (optional)", t.includePippidon !== false, (v) => { t.includePippidon = v; }, "taiko.includePippidon"),
           ...["idle", "kiai", "clear", "fail"].map((pose) => {
             const count = countCustomPippidonFrames(pose);
-            const label = `pippidon${pose} (0–6 PNGs)`;
+            const label = `pippidon${pose} (0–6 PNGs or SVG)`;
             const status = count > 0 ? `${count} custom frame${count === 1 ? "" : "s"}` : "Neutral placeholder";
             return makeUploadSlot(label, status, {
               multiple: true,
               slotKey: `pippidon.${pose}`,
               hasCustom: count > 0,
+              accept: "image/png,.svg",
+              svgHref: "./svg/taiko-mascot-cc0.svg",
               onFiles: async (files) => {
                 const sorted = [...files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })).slice(0, 7);
                 const imp = ensureCustomUploadImport();
                 clearCustomPippidonPose(pose);
-                for (let i = 0; i < sorted.length; i++) {
-                  const bytes = new Uint8Array(await sorted[i].arrayBuffer());
-                  const key = `pippidon${pose}${i}@2x.png`;
-                  imp.files.set(key, bytes);
-                  state.sources.set(key, CUSTOM_UPLOAD_IMPORT_ID);
+                let pngIndex = 0;
+                for (const file of sorted) {
+                  const bytes = new Uint8Array(await file.arrayBuffer());
+                  if (isSvgBytes(bytes) || file.name.toLowerCase().endsWith(".svg")) {
+                    const frames = await svgToPngFrames(new TextDecoder().decode(bytes), 256, 256);
+                    for (const [frameIdx, canvas] of frames) {
+                      if (frameIdx > 6) continue;
+                      const key = `pippidon${pose}${frameIdx}@2x.png`;
+                      imp.files.set(key, canvasToPngBytes(canvas));
+                      state.sources.set(key, CUSTOM_UPLOAD_IMPORT_ID);
+                    }
+                  } else {
+                    if (pngIndex > 6) continue;
+                    const key = `pippidon${pose}${pngIndex}@2x.png`;
+                    pngIndex++;
+                    imp.files.set(key, bytes);
+                    state.sources.set(key, CUSTOM_UPLOAD_IMPORT_ID);
+                  }
                 }
                 t.enabled = true;
                 t.includePippidon = true;
@@ -429,22 +445,33 @@ function renderTabControls() {
             const key2x = `fruit-catcher-${pose}@2x.png`;
             const hasCustom = state.sources.get(key2x) === CUSTOM_UPLOAD_IMPORT_ID
               || state.sources.get(`fruit-catcher-${pose}.png`) === CUSTOM_UPLOAD_IMPORT_ID;
-            return makeUploadSlot(`fruit-catcher-${pose} (PNG)`, hasCustom ? "Custom uploaded" : "Minimal plate (612×260 @2x)", {
+            return makeUploadSlot(`fruit-catcher-${pose} (PNG or SVG)`, hasCustom ? "Custom uploaded" : "Minimal plate (612×260 @2x)", {
               multiple: false,
               slotKey: `catcher.${pose}`,
               hasCustom,
+              accept: "image/png,.svg",
+              svgHref: "./svg/catcher-cc0.svg",
               onFiles: async (files) => {
                 const file = files[0];
                 if (!file) return;
                 const imp = ensureCustomUploadImport();
                 clearCustomCatcherPose(pose);
                 const bytes = new Uint8Array(await file.arrayBuffer());
-                imp.files.set(key2x, bytes);
+                let clipWarning = 0;
+                if (isSvgBytes(bytes) || file.name.toLowerCase().endsWith(".svg")) {
+                  const frames = await svgToPngFrames(new TextDecoder().decode(bytes), 612, 640);
+                  const canvas = frames.get(0);
+                  clipWarning = topClearanceViolations(canvas, 32);
+                  imp.files.set(key2x, canvasToPngBytes(canvas));
+                } else {
+                  imp.files.set(key2x, bytes);
+                }
                 state.sources.set(key2x, CUSTOM_UPLOAD_IMPORT_ID);
                 c.enabled = true;
                 syncModeCompat(state.modes);
                 await rebuildAssets(["modes"]);
                 renderTabControls();
+                if (clipWarning > 0) el("statusBadge").textContent = `HITBOX CLIP: ${clipWarning} px in top 32px deadzone`;
               },
               onClear: async () => {
                 clearCustomCatcherPose(pose);
@@ -558,7 +585,7 @@ function clearCustomCatcherPose(pose) {
   }
 }
 
-function makeUploadSlot(label, statusText, { multiple = false, slotKey, onFiles, onClear, hasCustom }) {
+function makeUploadSlot(label, statusText, { multiple = false, slotKey, onFiles, onClear, hasCustom, accept = "image/png", svgHref = null }) {
   const wrap = document.createElement("div");
   wrap.className = "upload-slot";
   const row = document.createElement("div");
@@ -575,7 +602,7 @@ function makeUploadSlot(label, statusText, { multiple = false, slotKey, onFiles,
   actions.className = "upload-slot-actions";
   const inp = document.createElement("input");
   inp.type = "file";
-  inp.accept = "image/png";
+  inp.accept = accept;
   if (multiple) inp.multiple = true;
   if (slotKey) inp.dataset.uploadSlot = slotKey;
   inp.className = "upload-slot-input";
@@ -586,6 +613,15 @@ function makeUploadSlot(label, statusText, { multiple = false, slotKey, onFiles,
     await onFiles(files);
   });
   actions.appendChild(inp);
+  if (svgHref) {
+    const dl = document.createElement("a");
+    dl.className = "btn btn-small";
+    dl.textContent = "CC0 SVG";
+    dl.href = svgHref;
+    dl.download = svgHref.split("/").pop();
+    dl.title = "Download original CC0 starter SVG";
+    actions.appendChild(dl);
+  }
 
   if (hasCustom) {
     const clearBtn = document.createElement("button");

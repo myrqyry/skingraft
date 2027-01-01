@@ -9,6 +9,7 @@ const DIST_SRC = path.join(DIST_DIR, "src");
 fs.rmSync(DIST_DIR, { recursive: true, force: true });
 fs.cpSync(SITE_DIR, DIST_DIR, { recursive: true });
 fs.cpSync(path.join(SITE_DIR, "public/screenshots"), path.join(DIST_DIR, "screenshots"), { recursive: true });
+fs.cpSync(path.join(SITE_DIR, "public/svg"), path.join(DIST_DIR, "svg"), { recursive: true });
 fs.rmSync(path.join(DIST_DIR, "public"), { recursive: true, force: true });
 fs.writeFileSync(path.join(DIST_DIR, ".nojekyll"), "");
 

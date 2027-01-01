@@ -1,0 +1,13 @@
+SkinGraft CC0 Starter Character Assets
+======================================
+
+The SVG files in this directory (taiko-mascot-cc0.svg, catcher-cc0.svg) are
+original geometric starter artwork created for SkinGraft. They are not traces,
+copies, or derivatives of any osu! character, mascot, or third-party artwork.
+
+To the extent possible under law, the author has waived all copyright and
+related or neighboring rights to these files under CC0 1.0 Universal:
+https://creativecommons.org/publicdomain/zero/1.0/
+
+These assets are provided as editable starting points. osu! and related names
+are trademarks of their respective owners; no affiliation is implied.

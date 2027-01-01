@@ -23,11 +23,17 @@ export function isMixableAsset(name) {
   return dot >= 0 && ASSET_EXTENSIONS.has(lower.slice(dot));
 }
 
-export function categorizeFileByRegex(name) {
-  const lower = name.toLowerCase();
+function extensionCategory(lower) {
   if (/\.(wav|ogg|mp3)$/.test(lower)) return "Sounds";
   if (lower.endsWith(".json")) return "osu!lazer JSON";
   if (/\.(ttf|otf)$/.test(lower)) return "Fonts";
+  return undefined;
+}
+
+export function categorizeFileByRegex(name) {
+  const lower = name.toLowerCase();
+  const byExt = extensionCategory(lower);
+  if (byExt) return byExt;
   const base = lower.replace(/@2x\.(png|jpg|jpeg|webp|gif)$/, ".$1").replace(/\.[a-z0-9]+$/, "");
   for (const [label, re] of IMAGE_CATEGORIES) {
     if (re.test(base)) return label;
@@ -37,9 +43,8 @@ export function categorizeFileByRegex(name) {
 
 export function categorizeFile(name) {
   const lower = name.toLowerCase();
-  if (/\.(wav|ogg|mp3)$/.test(lower)) return "Sounds";
-  if (lower.endsWith(".json")) return "osu!lazer JSON";
-  if (/\.(ttf|otf)$/.test(lower)) return "Fonts";
+  const byExt = extensionCategory(lower);
+  if (byExt) return byExt;
   const base = lower.replace(/@2x\.(png|jpg|jpeg|webp|gif)$/, ".$1").replace(/\.[a-z0-9]+$/, "");
   const cataloged = catalogCategoryFor(base);
   if (cataloged) return cataloged;
