@@ -48,6 +48,22 @@ function hslToRgb(h, s, l) {
   return [hue2rgb(p, q, h + 1 / 3) * 255, hue2rgb(p, q, h) * 255, hue2rgb(p, q, h - 1 / 3) * 255];
 }
 
+function reconstructManiaBlock(state, group) {
+  const imp = (state.imports || []).find((i) => i.id === group.importId);
+  const node = imp?.ini?.get("Mania");
+  if (!node) return null;
+  const blocks = Array.isArray(node) ? node : [node];
+  const source = blocks[group.block - 1];
+  if (!source) return null;
+  const entries = [...source.entries()].map(([k, v]) => [k, String(v)]);
+  for (const ov of group.overrides) {
+    const existing = entries.findIndex(([k]) => k === ov.key);
+    if (existing >= 0) entries[existing] = [ov.key, String(ov.value)];
+    else entries.push([ov.key, String(ov.value)]);
+  }
+  return entries;
+}
+
 export function buildSkinIni(state) {
   const isInstafade = state.circle.fadeMode !== "standard";
   const combos = isInstafade ? [state.colors.combos[0]] : state.colors.combos;
@@ -98,7 +114,21 @@ export function buildSkinIni(state) {
     put("CatchTheBeat", "HyperDashAfterImage", ai);
   }
 
+  const maniaOverrides = [];
+  const maniaBlockGroups = new Map();
   for (const [, ov] of state.iniOverrides || []) {
+    if (ov.section === "Mania") {
+      if (ov.block > 0) {
+        const groupKey = `${ov.importId}::${ov.block}`;
+        if (!maniaBlockGroups.has(groupKey)) {
+          maniaBlockGroups.set(groupKey, { importId: ov.importId, block: ov.block, overrides: [] });
+        }
+        maniaBlockGroups.get(groupKey).overrides.push(ov);
+      } else {
+        maniaOverrides.push(ov);
+      }
+      continue;
+    }
     if (!sections.has(ov.section)) sections.set(ov.section, []);
     const list = sections.get(ov.section);
     const existing = list.findIndex(([k]) => k === ov.key);
@@ -138,20 +168,41 @@ export function buildSkinIni(state) {
           colours: [c1, c2, c2, c1],
         };
 
+    const maniaEntries = [
+      ["Keys", mb.keys],
+      ["ColumnStart", 136],
+      ["ColumnWidth", mb.widths],
+      ["HitPosition", hitPos],
+      ["JudgementLine", 1],
+      ["ScorePosition", 325],
+      ["ComboPosition", 111],
+      ["LightFramePerSecond", 60],
+      ["ColourColumnLine", stageCol],
+      ["ColourJudgementLine", judgeCol],
+      ["ColourKeyWarning", pressCol],
+      ["ColourBreak", "255,0,0"],
+      ...mb.colours.map((col, i) => [`Colour${i + 1}`, col]),
+    ];
+    for (const ov of maniaOverrides) {
+      const existing = maniaEntries.findIndex(([k]) => k === ov.key);
+      if (existing >= 0) maniaEntries[existing] = [ov.key, String(ov.value)];
+      else maniaEntries.push([ov.key, String(ov.value)]);
+    }
     lines.push("[Mania]");
-    lines.push(`Keys: ${mb.keys}`);
-    lines.push(`ColumnStart: 136`);
-    lines.push(`ColumnWidth: ${mb.widths}`);
-    lines.push(`HitPosition: ${hitPos}`);
-    lines.push(`JudgementLine: 1`);
-    lines.push(`ScorePosition: 325`);
-    lines.push(`ComboPosition: 111`);
-    lines.push(`LightFramePerSecond: 60`);
-    lines.push(`ColourColumnLine: ${stageCol}`);
-    lines.push(`ColourJudgementLine: ${judgeCol}`);
-    lines.push(`ColourKeyWarning: ${pressCol}`);
-    lines.push(`ColourBreak: 255,0,0`);
-    mb.colours.forEach((col, i) => lines.push(`Colour${i + 1}: ${col}`));
+    for (const [key, value] of maniaEntries) lines.push(`${key}: ${value}`);
+    lines.push("");
+  }
+
+  if (!maniaEnabled && maniaOverrides.length > 0) {
+    lines.push("[Mania]");
+    for (const ov of maniaOverrides) lines.push(`${ov.key}: ${ov.value}`);
+    lines.push("");
+  }
+  for (const group of maniaBlockGroups.values()) {
+    const entries = reconstructManiaBlock(state, group);
+    if (!entries) continue;
+    lines.push("[Mania]");
+    for (const [key, value] of entries) lines.push(`${key}: ${value}`);
     lines.push("");
   }
 

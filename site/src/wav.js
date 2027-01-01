@@ -42,50 +42,60 @@ export function hitsoundFileNames() {
   return names;
 }
 
+const SET_TIMBRES = {
+  normal: { freq: 230, snap: 0.45, noise: 1.0, bodyDecay: 55, whistleFreq: 1950, tickFreq: 920 },
+  soft: { freq: 150, snap: 0.16, noise: 0.5, bodyDecay: 38, whistleFreq: 1600, tickFreq: 760 },
+  drum: { freq: 195, snap: 0.75, noise: 1.5, bodyDecay: 70, whistleFreq: 2150, tickFreq: 1040 },
+};
+
 export function generateHitsounds(state) {
   const vol = state.audio.volume;
-  const soft = state.audio.preset === "soft_thock";
-  const synth = state.audio.preset === "crisp_synth";
+  const preset = state.audio.preset;
+  const presetFreq = preset === "soft_thock" ? 0.72 : preset === "crisp_synth" ? 1.45 : 1;
+  const presetSnap = preset === "soft_thock" ? 0.5 : preset === "crisp_synth" ? 1.15 : 1;
 
-  const hitnormal = encodeWav(synthTone(0.085, (t) => {
-    const freq = soft ? 160 : synth ? 340 : 230;
-    const body = Math.sin(2 * Math.PI * (freq * Math.exp(-t * 18)) * t) * Math.exp(-t * 55);
-    const snap = (Math.random() * 2 - 1) * Math.exp(-t * 220) * (soft ? 0.18 : 0.45);
-    return (body * 0.75 + snap) * vol;
-  }));
-
-  const hitclap = encodeWav(synthTone(0.11, (t) => {
-    const noise = (Math.random() * 2 - 1) * Math.exp(-t * 42);
-    const ping = Math.sin(2 * Math.PI * 1450 * t) * Math.exp(-t * 90);
-    return (noise * 0.6 + ping * 0.25) * vol;
-  }));
-
-  const hitfinish = encodeWav(synthTone(0.22, (t) => {
-    const crash = (Math.random() * 2 - 1) * Math.exp(-t * 16);
-    const low = Math.sin(2 * Math.PI * 95 * Math.exp(-t * 8) * t) * Math.exp(-t * 20);
-    return (crash * 0.45 + low * 0.55) * vol;
-  }));
-
-  const hitwhistle = encodeWav(synthTone(0.12, (t) => {
-    return Math.sin(2 * Math.PI * (1950 + 180 * Math.sin(t * 70)) * t) * Math.exp(-t * 32) * 0.45 * vol;
-  }));
-
-  const slidertick = encodeWav(synthTone(0.04, (t) => {
-    return Math.sin(2 * Math.PI * 920 * t) * Math.exp(-t * 120) * 0.5 * vol;
-  }));
-
-  const silent = encodeWav(new Float32Array(256));
-  const perSet = {
-    hitnormal,
-    hitclap,
-    hitfinish,
-    hitwhistle,
-    slidertick,
-    sliderslide: state.meta.silentSliderSlides ? silent : slidertick,
-    sliderwhistle: state.meta.silentSliderSlides ? silent : hitwhistle,
-  };
   const files = new Map();
   for (const set of ["normal", "soft", "drum"]) {
+    const timbre = SET_TIMBRES[set];
+    const freq = timbre.freq * presetFreq;
+    const snapAmt = timbre.snap * presetSnap;
+
+    const hitnormal = encodeWav(synthTone(0.085, (t) => {
+      const body = Math.sin(2 * Math.PI * (freq * Math.exp(-t * 18)) * t) * Math.exp(-t * timbre.bodyDecay);
+      const snap = (Math.random() * 2 - 1) * Math.exp(-t * 220) * snapAmt;
+      return (body * 0.75 + snap) * vol;
+    }));
+
+    const hitclap = encodeWav(synthTone(0.11, (t) => {
+      const noise = (Math.random() * 2 - 1) * Math.exp(-t * 42) * timbre.noise;
+      const ping = Math.sin(2 * Math.PI * 1450 * t) * Math.exp(-t * 90);
+      return (noise * 0.6 + ping * 0.25) * vol;
+    }));
+
+    const hitfinish = encodeWav(synthTone(0.22, (t) => {
+      const crash = (Math.random() * 2 - 1) * Math.exp(-t * 16) * timbre.noise;
+      const low = Math.sin(2 * Math.PI * 95 * Math.exp(-t * 8) * t) * Math.exp(-t * 20);
+      return (crash * 0.45 + low * 0.55) * vol;
+    }));
+
+    const hitwhistle = encodeWav(synthTone(0.12, (t) => {
+      return Math.sin(2 * Math.PI * (timbre.whistleFreq + 180 * Math.sin(t * 70)) * t) * Math.exp(-t * 32) * 0.45 * vol;
+    }));
+
+    const slidertick = encodeWav(synthTone(0.04, (t) => {
+      return Math.sin(2 * Math.PI * timbre.tickFreq * t) * Math.exp(-t * 120) * 0.5 * vol;
+    }));
+
+    const silent = encodeWav(new Float32Array(256));
+    const perSet = {
+      hitnormal,
+      hitclap,
+      hitfinish,
+      hitwhistle,
+      slidertick,
+      sliderslide: state.meta.silentSliderSlides ? silent : slidertick,
+      sliderwhistle: state.meta.silentSliderSlides ? silent : hitwhistle,
+    };
     for (const [name, buf] of Object.entries(perSet)) {
       files.set(`${set}-${name}.wav`, buf);
     }
