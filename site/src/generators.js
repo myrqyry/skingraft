@@ -1,4 +1,4 @@
-import { resolveImportedBytes } from "./mixer.js";
+import { mapLimit } from "./zip.js";
 import { computeFontFamily, makeCanvas } from "./theme.js";
 import { renderCircles, renderFonts, renderCursor, renderHud, renderJudgements } from "./renderers/std.js";
 import { renderTaiko } from "./renderers/taiko.js";
@@ -14,17 +14,25 @@ function canvasToPngBytes(canvas) {
   return out;
 }
 
-let toBlobStalled = false;
+const encodedPngCache = new WeakMap();
+const decodedImportCache = new WeakMap();
+const downsampleCache = new WeakMap();
+let asyncEncodeBlockedUntil = 0;
 
 async function canvasToPngBytesAsync(canvas) {
-  if (!toBlobStalled && typeof canvas.toBlob === "function") {
+  const cached = encodedPngCache.get(canvas);
+  if (cached) return cached;
+  let bytes = null;
+  // Circuit breaker: when async toBlob encodes stall (e.g. software canvas),
+  // fall back to sync encoding and probe async again after a short cooldown,
+  // instead of making every canvas wait on a slow async encode.
+  if (typeof canvas.toBlob === "function" && Date.now() >= asyncEncodeBlockedUntil) {
     try {
       const blob = await new Promise((resolve) => {
         let settled = false;
         const timer = setTimeout(() => {
           if (settled) return;
           settled = true;
-          toBlobStalled = true;
           resolve(null);
         }, 250);
         canvas.toBlob((b) => {
@@ -34,12 +42,15 @@ async function canvasToPngBytesAsync(canvas) {
           resolve(b);
         }, "image/png");
       });
-      if (blob) return new Uint8Array(await blob.arrayBuffer());
+      if (blob) bytes = new Uint8Array(await blob.arrayBuffer());
     } catch {
-      toBlobStalled = true;
+      bytes = null;
     }
+    if (!bytes) asyncEncodeBlockedUntil = Date.now() + 1000;
   }
-  return canvasToPngBytes(canvas);
+  if (!bytes) bytes = canvasToPngBytes(canvas);
+  encodedPngCache.set(canvas, bytes);
+  return bytes;
 }
 
 function downsampleHalf(srcCanvas) {
@@ -52,25 +63,35 @@ function downsampleHalf(srcCanvas) {
   return c;
 }
 
+function downsampleHalfCached(srcCanvas) {
+  let cached = downsampleCache.get(srcCanvas);
+  if (!cached) {
+    cached = downsampleHalf(srcCanvas);
+    downsampleCache.set(srcCanvas, cached);
+  }
+  return cached;
+}
+
 async function imageBytesToCanvas(bytes) {
+  const cached = decodedImportCache.get(bytes);
+  if (cached) return cached;
   try {
     const bmp = await createImageBitmap(new Blob([bytes]));
     const [c, ctx] = makeCanvas(bmp.width, bmp.height);
     ctx.drawImage(bmp, 0, 0);
     bmp.close();
+    decodedImportCache.set(bytes, c);
     return c;
   } catch { return null; }
 }
 
 
-const ALL_SPRITE_GROUPS = ["circles", "fonts", "cursor", "hud", "judgements", "modes"];
+const ALL_SPRITE_GROUPS = ["circles", "fonts", "cursor", "hud", "judgements", "taiko", "catch", "mania"];
 
 
-function computeModesKey(state) {
+function computeTaikoKey(state) {
   const m = state.modes || {};
   const t = m.taiko || {};
-  const c = m.catch || {};
-  const mn = m.mania || {};
   return JSON.stringify([
     Boolean(t.enabled ?? m.includeTaiko),
     t.donColor || "",
@@ -87,6 +108,13 @@ function computeModesKey(state) {
     t.pippidonBodyColor || "",
     t.pippidonAccentColor || "",
     Number(t.pippidonScale ?? 1.0),
+  ]);
+}
+
+function computeCatchKey(state) {
+  const m = state.modes || {};
+  const c = m.catch || {};
+  return JSON.stringify([
     Boolean(c.enabled ?? m.includeCatch),
     c.appleColor || "",
     c.pearColor || "",
@@ -103,6 +131,13 @@ function computeModesKey(state) {
     c.catcherAccentColor || "",
     Number(c.catcherScale ?? 1.0),
     c.railColor || "",
+  ]);
+}
+
+function computeManiaKey(state) {
+  const m = state.modes || {};
+  const mn = m.mania || {};
+  return JSON.stringify([
     Boolean(mn.enabled ?? m.includeMania),
     Number(mn.keys ?? m.maniaKeys) === 7 ? 7 : 4,
     mn.style || m.maniaStyle || "bars",
@@ -129,32 +164,32 @@ export function resolveDirtyGroups(dirtyGroups, state, cache = null) {
   const dirty = new Set();
   for (const g of input || []) {
     if (g === "all") return new Set(ALL_SPRITE_GROUPS);
-    if (ALL_SPRITE_GROUPS.includes(g)) dirty.add(g);
+    if (g === "modes") {
+      dirty.add("taiko");
+      dirty.add("catch");
+      dirty.add("mania");
+    } else if (ALL_SPRITE_GROUPS.includes(g)) {
+      dirty.add(g);
+    }
   }
 
   const fontFamily = computeFontFamily(state);
-  const modesKey = computeModesKey(state);
   if (cache.lastFadeMode !== state.circle.fadeMode) {
     dirty.add("circles");
     dirty.add("fonts");
-    dirty.add("modes");
+    dirty.add("taiko");
+    dirty.add("catch");
+    dirty.add("mania");
   }
-  if (cache.lastModesKey !== modesKey) {
-    dirty.add("modes");
-  }
+  if (cache.lastTaikoKey !== computeTaikoKey(state)) dirty.add("taiko");
+  if (cache.lastCatchKey !== computeCatchKey(state)) dirty.add("catch");
+  if (cache.lastManiaKey !== computeManiaKey(state)) dirty.add("mania");
   if (cache.lastFontFamily !== fontFamily) {
     dirty.add("fonts");
     dirty.add("hud");
     dirty.add("judgements");
   }
-  if (dirty.has("circles")) {
-    dirty.add("modes");
-    if (state.circle.fadeMode !== "standard") dirty.add("fonts");
-  }
-  if (dirty.has("hud")) {
-    dirty.add("judgements");
-    dirty.add("modes");
-  }
+  if (dirty.has("circles") && state.circle.fadeMode !== "standard") dirty.add("fonts");
   return dirty;
 }
 
@@ -163,7 +198,6 @@ export async function generateSpriteCanvases(state, { dirtyGroups = "all", cache
   const isInstafade = state.circle.fadeMode === "instafade";
   const isTriple = state.circle.fadeMode === "triplestack";
   const fontFamily = computeFontFamily(state);
-  const modesKey = computeModesKey(state);
   const dirty = resolveDirtyGroups(dirtyGroups, state, cache);
   const groups = cache?.groups instanceof Map ? cache.groups : new Map();
 
@@ -172,13 +206,9 @@ export async function generateSpriteCanvases(state, { dirtyGroups = "all", cache
   if (dirty.has("cursor") || !groups.has("cursor")) groups.set("cursor", renderCursor(state));
   if (dirty.has("hud") || !groups.has("hud")) groups.set("hud", renderHud(state));
   if (dirty.has("judgements") || !groups.has("judgements")) groups.set("judgements", renderJudgements(state));
-  if (dirty.has("modes") || !groups.has("modes")) {
-    const modes = new Map();
-    for (const render of [renderTaiko, renderCatch, renderMania]) {
-      for (const [base, canvas] of render(state)) modes.set(base, canvas);
-    }
-    groups.set("modes", modes);
-  }
+  if (dirty.has("taiko") || !groups.has("taiko")) groups.set("taiko", renderTaiko(state));
+  if (dirty.has("catch") || !groups.has("catch")) groups.set("catch", renderCatch(state));
+  if (dirty.has("mania") || !groups.has("mania")) groups.set("mania", renderMania(state));
 
   // Merge procedural groups in deterministic order, then apply imported image overrides for preview/sheet
   const canvases = new Map();
@@ -190,8 +220,14 @@ export async function generateSpriteCanvases(state, { dirtyGroups = "all", cache
     }
   }
 
+  const importById = new Map((state.imports || []).map((i) => [i.id, i]));
+  const resolveLocal = (name) => {
+    const importId = state.sources?.get(name);
+    if (!importId) return null;
+    return importById.get(importId)?.files.get(name) ?? null;
+  };
   for (const base of [...canvases.keys()]) {
-    const srcBytes = resolveImportedBytes(state, `${base}@2x.png`) ?? resolveImportedBytes(state, `${base}.png`);
+    const srcBytes = resolveLocal(`${base}@2x.png`) ?? resolveLocal(`${base}.png`);
     if (!srcBytes) continue;
     const decoded = await imageBytesToCanvas(srcBytes);
     if (decoded) canvases.set(base, decoded);
@@ -201,7 +237,9 @@ export async function generateSpriteCanvases(state, { dirtyGroups = "all", cache
     groups,
     lastFadeMode: state.circle.fadeMode,
     lastFontFamily: fontFamily,
-    lastModesKey: modesKey,
+    lastTaikoKey: computeTaikoKey(state),
+    lastCatchKey: computeCatchKey(state),
+    lastManiaKey: computeManiaKey(state),
     rebuiltGroups: [...dirty],
   };
   return { canvases, cache: nextCache };
@@ -212,24 +250,33 @@ export async function generateSpriteCanvases(state, { dirtyGroups = "all", cache
 // 1x by downsampling the imported @2x canvas, not the procedural 2x.
 
 export async function encodeSpritesToPngFiles(canvases, state) {
-  const files = new Map();
-  for (const [base, canvas2x] of canvases.entries()) {
+  const importById = new Map((state.imports || []).map((i) => [i.id, i]));
+  const resolveLocal = (name) => {
+    const importId = state.sources?.get(name);
+    if (!importId) return null;
+    return importById.get(importId)?.files.get(name) ?? null;
+  };
+  const entries = [...canvases.entries()];
+  const results = await mapLimit(entries, 6, async ([base, canvas2x]) => {
     const name2x = `${base}@2x.png`;
     const name1x = `${base}.png`;
-    const imported2x = resolveImportedBytes(state, name2x);
-    files.set(name2x, imported2x ?? await canvasToPngBytesAsync(canvas2x));
+    const imported2x = resolveLocal(name2x);
+    const pairs = [[name2x, imported2x ?? await canvasToPngBytesAsync(canvas2x)]];
     if (state.meta.includeSD) {
-      const imported1x = resolveImportedBytes(state, name1x);
+      const imported1x = resolveLocal(name1x);
       if (imported1x) {
-        files.set(name1x, imported1x);
-      } else if (imported2x) {
-        const decoded = await imageBytesToCanvas(imported2x);
-        const src = decoded ? downsampleHalf(decoded) : downsampleHalf(canvas2x);
-        files.set(name1x, await canvasToPngBytesAsync(src));
+        pairs.push([name1x, imported1x]);
       } else {
-        files.set(name1x, await canvasToPngBytesAsync(downsampleHalf(canvas2x)));
+        // canvas2x already holds the decoded imported @2x whenever an override
+        // decoded successfully, so downsampling it preserves the ABI Linker rule.
+        pairs.push([name1x, await canvasToPngBytesAsync(downsampleHalfCached(canvas2x))]);
       }
     }
+    return pairs;
+  });
+  const files = new Map();
+  for (const pairs of results) {
+    for (const [name, bytes] of pairs) files.set(name, bytes);
   }
   return files;
 }

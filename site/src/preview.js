@@ -17,11 +17,10 @@ export function startPreview(canvas, getState, getCanvases) {
   let activeMode = null;
   let cleanupModeListeners = () => {};
 
-  // Reusable offscreen canvas for multiplicative hitcircle tinting
-  const tintCanvas = document.createElement("canvas");
-  tintCanvas.width = 128;
-  tintCanvas.height = 128;
-  const tintCtx = tintCanvas.getContext("2d");
+  const toggleSliderEl = document.getElementById("toggleSlider");
+  const toggleApproachEl = document.getElementById("toggleApproach");
+  const toggleDarkBgEl = document.getElementById("toggleDarkBg");
+  const tintCache = new WeakMap();
 
   // Taiko state
   const taiko = {
@@ -76,22 +75,32 @@ export function startPreview(canvas, getState, getCanvases) {
     return a === 1 ? `rgb(${r},${g},${b})` : `rgba(${r},${g},${b},${a})`;
   }
 
-  function drawTintedSprite(spr, [r, g, b], x, y, dw, dh) {
+  function drawTintedSprite(spr, [r, g, b], x, y, dw, dh, tintW, tintH) {
     if (!spr) return;
-    if (tintCanvas.width !== spr.width || tintCanvas.height !== spr.height) {
-      tintCanvas.width = Math.max(1, spr.width);
-      tintCanvas.height = Math.max(1, spr.height);
+    const tw = tintW || spr.width;
+    const th = tintH || spr.height;
+    const key = `${r},${g},${b},${tw},${th}`;
+    let entries = tintCache.get(spr);
+    if (!entries) {
+      entries = new Map();
+      tintCache.set(spr, entries);
     }
-    tintCtx.globalCompositeOperation = "source-over";
-    tintCtx.clearRect(0, 0, tintCanvas.width, tintCanvas.height);
-    tintCtx.drawImage(spr, 0, 0);
-    tintCtx.globalCompositeOperation = "multiply";
-    tintCtx.fillStyle = `rgb(${r},${g},${b})`;
-    tintCtx.fillRect(0, 0, tintCanvas.width, tintCanvas.height);
-    tintCtx.globalCompositeOperation = "destination-in";
-    tintCtx.drawImage(spr, 0, 0);
-    tintCtx.globalCompositeOperation = "source-over";
-    ctx.drawImage(tintCanvas, x, y, dw, dh);
+    let tinted = entries.get(key);
+    if (!tinted) {
+      if (entries.size >= 16) entries.clear();
+      tinted = document.createElement("canvas");
+      tinted.width = Math.max(1, tw);
+      tinted.height = Math.max(1, th);
+      const tctx = tinted.getContext("2d");
+      tctx.drawImage(spr, 0, 0, tinted.width, tinted.height);
+      tctx.globalCompositeOperation = "multiply";
+      tctx.fillStyle = `rgb(${r},${g},${b})`;
+      tctx.fillRect(0, 0, tinted.width, tinted.height);
+      tctx.globalCompositeOperation = "destination-in";
+      tctx.drawImage(spr, 0, 0, tinted.width, tinted.height);
+      entries.set(key, tinted);
+    }
+    ctx.drawImage(tinted, x, y, dw, dh);
   }
 
   function seedModePreview(mode, state) {
@@ -281,8 +290,8 @@ export function startPreview(canvas, getState, getCanvases) {
     if (hcol) ctx.drawImage(hcol, 24, 19, 250, 15);
 
     // Slider preview
-    const showSlider = document.getElementById("toggleSlider")?.checked ?? true;
-    const showApproach = document.getElementById("toggleApproach")?.checked ?? true;
+    const showSlider = toggleSliderEl?.checked ?? true;
+    const showApproach = toggleApproachEl?.checked ?? true;
     const [br, bg, bb] = hexToRgbTuple(state.colors.sliderBorder);
     const [tr, tg, tb] = hexToRgbTuple(state.colors.sliderTrack);
 
@@ -319,21 +328,7 @@ export function startPreview(canvas, getState, getCanvases) {
       const [r, g, b] = hexToRgbTuple(hex, state.colors);
 
       if (hc && state.circle.fadeMode !== "instafade") {
-        // Offscreen multiplicative tint matching osu!stable/lazer
-        if (tintCanvas.width !== 128 || tintCanvas.height !== 128) {
-          tintCanvas.width = 128;
-          tintCanvas.height = 128;
-        }
-        tintCtx.globalCompositeOperation = "source-over";
-        tintCtx.clearRect(0, 0, 128, 128);
-        tintCtx.drawImage(hc, 0, 0, 128, 128);
-        tintCtx.globalCompositeOperation = "multiply";
-        tintCtx.fillStyle = `rgb(${r},${g},${b})`;
-        tintCtx.fillRect(0, 0, 128, 128);
-        tintCtx.globalCompositeOperation = "destination-in";
-        tintCtx.drawImage(hc, 0, 0, 128, 128);
-        tintCtx.globalCompositeOperation = "source-over";
-        ctx.drawImage(tintCanvas, n.x - 64, n.y - 64, 128, 128);
+        drawTintedSprite(hc, [r, g, b], n.x - 64, n.y - 64, 128, 128, 128, 128);
       }
 
       const numSprite = sprites.get(`default-${n.num}`);
@@ -1018,7 +1013,7 @@ export function startPreview(canvas, getState, getCanvases) {
     if (mode !== activeMode) attachListenersForMode(mode);
 
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = document.getElementById("toggleDarkBg")?.checked ? "#080a10" : "#1c2233";
+    ctx.fillStyle = toggleDarkBgEl?.checked ? "#080a10" : "#1c2233";
     ctx.fillRect(0, 0, w, h);
 
     if (mode === "taiko") drawTaiko(state, sprites, w, h);
@@ -1027,9 +1022,17 @@ export function startPreview(canvas, getState, getCanvases) {
     else drawStandard(state, sprites, w, h);
   }
 
+  const gameplayPane = document.getElementById("gameplayPane");
+  const paneActive = () => !document.hidden && !!gameplayPane?.classList.contains("active");
+  let paneObserver = null;
+
   function tick(now) {
     rafId = 0;
     if (destroyed || frozen) return;
+    if (!paneActive()) {
+      lastTime = 0;
+      return;
+    }
     const dt = lastTime === 0 ? 0 : Math.min(Math.max((now - lastTime) / 1000, 0), 0.05);
     lastTime = now;
     frameStep = dt * 60;
@@ -1039,15 +1042,30 @@ export function startPreview(canvas, getState, getCanvases) {
   }
 
   function startLoop() {
-    if (destroyed || frozen || rafId) return;
+    if (destroyed || frozen || rafId || !paneActive()) return;
     lastTime = 0;
     rafId = requestAnimationFrame(tick);
   }
 
-  const onVisibilityChange = () => {
+  function updateActive() {
+    if (destroyed) return;
     lastTime = 0;
+    if (paneActive()) {
+      startLoop();
+    } else if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+  }
+
+  const onVisibilityChange = () => {
+    updateActive();
   };
   document.addEventListener("visibilitychange", onVisibilityChange);
+  if (gameplayPane) {
+    paneObserver = new MutationObserver(updateActive);
+    paneObserver.observe(gameplayPane, { attributes: true, attributeFilter: ["class"] });
+  }
 
   renderFrame();
   startLoop();
@@ -1072,6 +1090,7 @@ export function startPreview(canvas, getState, getCanvases) {
         rafId = 0;
       }
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      if (paneObserver) paneObserver.disconnect();
       cleanupModeListeners();
       if (activeControllers.get(canvas) === controller) activeControllers.delete(canvas);
     },
