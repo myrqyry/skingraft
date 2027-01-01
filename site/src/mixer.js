@@ -6,13 +6,13 @@ const IMAGE_CATEGORIES = [
   ["Circles & Numbers", /^(hitcircle|approachcircle|default-|hitcircleselect|target)/],
   ["Cursor & Followpoints", /^(cursor|followpoint)/],
   ["Sliders", /^(slider|reversearrow)/],
-  ["Score & Ranking", /^(score|combo|ranking|star)/],
-  ["Menu & Song Select", /^(selection-|button-|mode-|menu|welcome|volume)/],
-  ["Pause, Countdown & Fail", /^(pause-|fail-|multi-skipped|count|ready|go)/],
   ["osu!taiko", /^(taiko-|taikohitcircle|taikobigcircle|pippidon)/],
   ["osu!catch", /^(fruit-|catcher-)/],
   ["osu!mania", /^(mania-|lighting[l0-9])/],
   ["Judgements & HUD", /^(hit[0-9]|scorebar|spinner|inputoverlay|play-|section-|masking-|arrow-|warning|lighting|particle|comboburst)/],
+  ["Score & Ranking", /^(score|combo|ranking|star)/],
+  ["Menu & Song Select", /^(selection-|button-|mode-|menu|welcome|volume)/],
+  ["Pause, Countdown & Fail", /^(pause-|fail-|multi-skipped|count|ready|go)/],
 ];
 
 export function isMixableAsset(name) {
