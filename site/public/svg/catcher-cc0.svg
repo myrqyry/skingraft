@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="612" height="640" viewBox="0 0 612 640">
+  <g id="skingraft-guides" data-export="strip" fill="none">
+    <rect x="2" y="34" width="608" height="604" stroke="#ff00ff" stroke-width="2"/>
+    <line x1="0" y1="32" x2="612" y2="32" stroke="#ff0000" stroke-width="4"/>
+    <line x1="6" y1="32" x2="6" y2="638" stroke="#ff00ff" stroke-width="2"/>
+    <line x1="606" y1="32" x2="606" y2="638" stroke="#ff00ff" stroke-width="2"/>
+  </g>
+  <g id="bearer">
+    <rect x="66" y="48" width="480" height="56" rx="20" fill="#58c4ff" stroke="#ffffff" stroke-width="6"/>
+    <rect x="96" y="60" width="420" height="10" rx="5" fill="#ffffff" opacity="0.5"/>
+    <path d="M126 104 L486 104 L414 560 Q306 616 198 560 Z" fill="#1e263b" stroke="#ff66aa" stroke-width="6"/>
+    <circle cx="306" cy="236" r="46" fill="#ff66aa"/>
+    <path d="M282 236 L330 236 M306 212 L306 260" stroke="#1e263b" stroke-width="8" stroke-linecap="round"/>
+  </g>
+</svg>

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <g id="bot">
+      <circle cx="128" cy="112" r="60" fill="#58c4ff" stroke="#ffffff" stroke-width="8"/>
+      <circle cx="104" cy="96" r="10" fill="#10141e"/>
+      <circle cx="152" cy="96" r="10" fill="#10141e"/>
+      <path d="M104 132 Q128 148 152 132" stroke="#10141e" stroke-width="6" fill="none" stroke-linecap="round"/>
+      <rect x="88" y="168" width="80" height="48" rx="14" fill="#ff66aa" stroke="#ffffff" stroke-width="6"/>
+      <rect x="48" y="84" width="18" height="52" rx="8" fill="#ffce6b" transform="rotate(-24 57 110)"/>
+      <rect x="190" y="84" width="18" height="52" rx="8" fill="#ffce6b" transform="rotate(24 199 110)"/>
+    </g>
+  </defs>
+  <g id="skingraft-guides" data-export="strip" fill="none" stroke="#ff00ff" stroke-width="2">
+    <rect x="4" y="4" width="248" height="248"/>
+    <line x1="0" y1="232" x2="256" y2="232"/>
+  </g>
+  <g id="frame-0"><use href="#bot"/></g>
+  <g id="frame-1" transform="translate(0 -6)"><use href="#bot"/></g>
+  <g id="frame-2" transform="translate(0 -12)"><use href="#bot"/></g>
+  <g id="frame-3" transform="translate(0 -18)"><use href="#bot"/></g>
+  <g id="frame-4" transform="translate(0 -12)"><use href="#bot"/></g>
+  <g id="frame-5" transform="translate(0 -6)"><use href="#bot"/></g>
+  <g id="frame-6"><use href="#bot"/></g>
+</svg>
