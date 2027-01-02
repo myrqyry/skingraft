@@ -400,26 +400,43 @@ function renderTabControls() {
               svgHref: "./svg/taiko-mascot-cc0.svg",
               onFiles: async (files) => {
                 const sorted = [...files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })).slice(0, 7);
+                const staged = new Map();
+                const standalone = [];
+                try {
+                  for (const file of sorted) {
+                    const bytes = new Uint8Array(await file.arrayBuffer());
+                    if (isSvgBytes(bytes) || file.name.toLowerCase().endsWith(".svg")) {
+                      const frames = await svgToPngFrames(new TextDecoder().decode(bytes), 256, 256);
+                      const isStandalone = frames.size === 1 && frames.has(0);
+                      if (isStandalone) {
+                        standalone.push(canvasToPngBytes(frames.get(0)));
+                      } else {
+                        for (const [frameIdx, canvas] of frames) {
+                          if (frameIdx < 0 || frameIdx > 6) continue;
+                          staged.set(frameIdx, canvasToPngBytes(canvas));
+                        }
+                      }
+                    } else {
+                      standalone.push(bytes);
+                    }
+                  }
+                } catch (err) {
+                  el("statusBadge").textContent = `SVG import failed: ${err?.message || "Invalid SVG"}`;
+                  return;
+                }
+                let nextSlot = 0;
+                for (const pngBytes of standalone) {
+                  while (nextSlot <= 6 && staged.has(nextSlot)) nextSlot++;
+                  if (nextSlot > 6) break;
+                  staged.set(nextSlot++, pngBytes);
+                }
+                if (staged.size === 0) return;
                 const imp = ensureCustomUploadImport();
                 clearCustomPippidonPose(pose);
-                let pngIndex = 0;
-                for (const file of sorted) {
-                  const bytes = new Uint8Array(await file.arrayBuffer());
-                  if (isSvgBytes(bytes) || file.name.toLowerCase().endsWith(".svg")) {
-                    const frames = await svgToPngFrames(new TextDecoder().decode(bytes), 256, 256);
-                    for (const [frameIdx, canvas] of frames) {
-                      if (frameIdx > 6) continue;
-                      const key = `pippidon${pose}${frameIdx}@2x.png`;
-                      imp.files.set(key, canvasToPngBytes(canvas));
-                      state.sources.set(key, CUSTOM_UPLOAD_IMPORT_ID);
-                    }
-                  } else {
-                    if (pngIndex > 6) continue;
-                    const key = `pippidon${pose}${pngIndex}@2x.png`;
-                    pngIndex++;
-                    imp.files.set(key, bytes);
-                    state.sources.set(key, CUSTOM_UPLOAD_IMPORT_ID);
-                  }
+                for (const [frameIdx, pngBytes] of staged) {
+                  const key = `pippidon${pose}${frameIdx}@2x.png`;
+                  imp.files.set(key, pngBytes);
+                  state.sources.set(key, CUSTOM_UPLOAD_IMPORT_ID);
                 }
                 t.enabled = true;
                 t.includePippidon = true;
@@ -476,18 +493,24 @@ function renderTabControls() {
               onFiles: async (files) => {
                 const file = files[0];
                 if (!file) return;
-                const imp = ensureCustomUploadImport();
-                clearCustomCatcherPose(pose);
                 const bytes = new Uint8Array(await file.arrayBuffer());
+                let outBytes = bytes;
                 let clipWarning = 0;
                 if (isSvgBytes(bytes) || file.name.toLowerCase().endsWith(".svg")) {
-                  const frames = await svgToPngFrames(new TextDecoder().decode(bytes), 612, 640);
-                  const canvas = frames.get(0);
-                  clipWarning = topClearanceViolations(canvas, 32);
-                  imp.files.set(key2x, canvasToPngBytes(canvas));
-                } else {
-                  imp.files.set(key2x, bytes);
+                  try {
+                    const frames = await svgToPngFrames(new TextDecoder().decode(bytes), 612, 640);
+                    const canvas = frames.get(0);
+                    if (!canvas) throw new Error("SVG did not produce frame 0");
+                    clipWarning = topClearanceViolations(canvas, 32);
+                    outBytes = canvasToPngBytes(canvas);
+                  } catch (err) {
+                    el("statusBadge").textContent = `SVG import failed: ${err?.message || "Invalid SVG"}`;
+                    return;
+                  }
                 }
+                const imp = ensureCustomUploadImport();
+                clearCustomCatcherPose(pose);
+                imp.files.set(key2x, outBytes);
                 state.sources.set(key2x, CUSTOM_UPLOAD_IMPORT_ID);
                 c.enabled = true;
                 syncModeCompat(state.modes);
